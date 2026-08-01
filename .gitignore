@@ -1,0 +1,40 @@
+# Gradle
+.gradle/
+build/
+out/
+
+# IntelliJ IDEA
+.idea/
+*.iml
+*.ipr
+*.iws
+
+# Eclipse
+.classpath
+.project
+.settings/
+bin/
+
+# VS Code
+.vscode/
+
+# Fabric Loom / dev
+run/
+.mixins.json
+*.jks
+
+# Proprietary BBS jar (not redistributable)
+libs/
+
+# Wiki repository (separate GitHub wiki)
+bbs-mod-wiki.wiki/
+
+# OS files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Logs
+*.log
+hs_err_pid*.log
+crash-reports/

@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "id": "bbsmocap",
+  "version": "${version}",
+  "name": "BBS Motion Capture",
+  "description": "Motion capture addon for BBS Mod",
+  "authors": [
+    "Your Name"
+  ],
+  "license": "MIT",
+  "icon": "assets/bbsmocap/icon.png",
+  "environment": "*",
+  "entrypoints": {
+    "bbs-addon": [
+      "com.bbsmocap.common.BBSMocapAddon"
+    ],
+    "bbs-addon-client": [
+      "com.bbsmocap.client.BBSMocapClientAddon"
+    ]
+  },
+  "depends": {
+    "fabricloader": ">=0.16.14",
+    "minecraft": "~1.21.4",
+    "java": ">=21",
+    "fabric-api": "*",
+    "bbs": ">=2.0-beta-1"
+  }
+}
