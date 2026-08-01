@@ -3,9 +3,9 @@
   "id": "bbsmocap",
   "version": "${version}",
   "name": "BBS Motion Capture",
-  "description": "Motion capture addon for BBS Mod",
+  "description": "Real-time 3D motion capture addon for BBS Mod (Kinect, Webcam, Smartphone LAN, Video) with BlazePose/NVIDIA Maxine AI, floor detection, retargeting and replay editor.",
   "authors": [
-    "Your Name"
+    "Chomfy"
   ],
   "license": "MIT",
   "icon": "assets/bbsmocap/icon.png",
@@ -14,15 +14,15 @@
     "bbs-addon": [
       "com.bbsmocap.common.BBSMocapAddon"
     ],
-    "bbs-addon-client": [
+    "bbs-client-addon": [
       "com.bbsmocap.client.BBSMocapClientAddon"
     ]
   },
   "depends": {
-    "fabricloader": ">=0.16.14",
+    "fabricloader": ">=0.19.5",
     "minecraft": "~1.21.4",
     "java": ">=21",
     "fabric-api": "*",
-    "bbs": ">=2.0-beta-1"
+    "bbs": ">=3.0-alpha"
   }
 }

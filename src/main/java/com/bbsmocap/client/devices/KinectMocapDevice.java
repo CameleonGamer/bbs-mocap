@@ -1,86 +1,141 @@
 package com.bbsmocap.client.devices;
 
-import com.bbsmocap.common.data.MocapPose;
-import com.bbsmocap.common.devices.DeviceConfig;
-import com.bbsmocap.common.devices.MocapDevice;
+import net.fabricmc.loader.api.FabricLoader;
+import org.opencv.core.CvType;
+import org.opencv.core.Mat;
+import org.opencv.imgproc.Imgproc;
 
-import java.awt.image.BufferedImage;
-import java.awt.image.DataBufferByte;
-import java.nio.ByteBuffer;
-import java.util.ArrayList;
-import java.util.List;
+import java.io.InputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
 
 /**
- * Microsoft Kinect (Xbox 360) capture device using libfreenect.
+ * Microsoft Kinect (Xbox 360) capture device via libfreenect JNI.
  *
- * Provides RGB video stream for pose estimation, plus optional depth
- * data for enhanced tracking. Works on Windows, Linux, and macOS.
+ * Streams both RGB (640x480) and Depth (640x480 in mm) simultaneously,
+ * exposes Pitch Up / Pitch Down motor controls, LED selection, and dual
+ * camera previews with camera swap support.
  */
-public class KinectMocapDevice extends MocapDevice {
+public class KinectMocapDevice extends VideoCaptureDeviceBase {
 
-    private final DeviceConfig config;
-
-    private volatile Thread captureThread;
-    private volatile boolean running;
-    private volatile PoseEstimator estimator;
-    private volatile String errorMessage;
-
-    private volatile byte[] previewBytes;
-    private volatile int previewVersion;
-
-    private volatile boolean calibrated;
-    private volatile boolean backgroundRequested;
+    public static final int KINECT_WIDTH = 640;
+    public static final int KINECT_HEIGHT = 480;
 
     private volatile double motorAngle = 0.0;
+    private volatile String usbDiagnostic;
 
-    private static boolean libraryLoaded = false;
-    private static boolean libraryAvailable = false;
+    private final Object inferSlotLock = new Object();
+    private Mat pendingInferBgr;
+    private short[] pendingInferDepth;
+    private volatile Thread inferThread;
+
+    private final Object tiltLock = new Object();
+    private boolean tiltTaskActive;
+    private double targetMotorAngle = 0.0;
+
+    private static final int DEPTH_LUT_MAX_MM = 4501;
+    private static final byte[] DEPTH_LUT_RGB = buildDepthLut();
+    private static volatile boolean libraryAvailable;
 
     static {
         loadNativeLibrary();
     }
 
+    private static byte[] buildDepthLut() {
+        byte[] lut = new byte[DEPTH_LUT_MAX_MM * 3];
+        for (int mm = 400; mm < DEPTH_LUT_MAX_MM; mm++) {
+            float t = 1.0f - Math.max(0.0f, Math.min(1.0f, (mm - 500.0f) / 3500.0f));
+            lut[mm * 3] = (byte) (int) (Math.min(1.0f, Math.max(0.0f, t * 2.0f - 0.8f)) * 255);
+            lut[mm * 3 + 1] = (byte) (int) (Math.sin(t * Math.PI) * 230);
+            lut[mm * 3 + 2] = (byte) (int) ((1.0f - t * 0.7f) * 220);
+        }
+        return lut;
+    }
+
     public KinectMocapDevice() {
-        super("kinect_0", "Kinect Xbox 360", MocapDevice.DeviceType.USB_SENSOR);
-        this.config = new DeviceConfig();
+        super("kinect_0", "Kinect Xbox 360", DeviceCategory.KINECT_XBOX_360);
         this.config.set("tilt", 0.0f);
-        this.config.set("led_mode", 0);
+        this.config.set("led_mode", 1);
+        this.config.set("swap_cameras", false);
+        this.config.set("use_depth_3d", true);
     }
 
-    public String getErrorMessage() {
-        return this.errorMessage;
+    public static boolean isLibraryAvailable() {
+        return libraryAvailable;
     }
 
-    public boolean isCalibrated() {
-        return this.calibrated;
+    public void setUsbDiagnostic(String diagnostic) {
+        this.usbDiagnostic = diagnostic;
     }
 
-    public boolean isDownloadingModel() {
-        return this.status == DeviceStatus.CONNECTING && this.estimator == null && this.errorMessage == null;
+    public String getUsbDiagnostic() {
+        return this.usbDiagnostic;
     }
 
-    public int getPreviewVersion() {
-        return this.previewVersion;
-    }
-
-    public boolean getPreviewBytes(byte[] target) {
-        byte[] current = this.previewBytes;
-        if (current == null || target.length != current.length) {
-            return false;
-        }
-        System.arraycopy(current, 0, target, 0, current.length);
+    @Override
+    public boolean hasSecondaryPreview() {
         return true;
-    }
-
-    public void setMotorAngle(double angle) {
-        this.motorAngle = Math.max(-27, Math.min(27, angle));
-        if (this.running) {
-            setTiltNative(this.motorAngle);
-        }
     }
 
     public double getMotorAngle() {
         return this.motorAngle;
+    }
+
+    public void pitchUp() {
+        this.setMotorAngle(this.motorAngle + 3.0);
+    }
+
+    public void pitchDown() {
+        this.setMotorAngle(this.motorAngle - 3.0);
+    }
+
+    public void setMotorAngle(double angle) {
+        double clamped = Math.max(-27.0, Math.min(27.0, angle));
+        if (Math.abs(clamped - this.motorAngle) > 0.1) {
+            this.motorAngle = clamped;
+            this.config.set("tilt", (float) clamped);
+            this.invalidateEnvironmentCapture();
+            if (this.running) {
+                this.dispatchMotorTiltAsync(clamped);
+            }
+        }
+    }
+
+    private void dispatchMotorTiltAsync(double angle) {
+        synchronized (this.tiltLock) {
+            this.targetMotorAngle = angle;
+            if (this.tiltTaskActive) {
+                return;
+            }
+            this.tiltTaskActive = true;
+        }
+        Thread t = new Thread(() -> {
+            while (this.running) {
+                double deg;
+                synchronized (this.tiltLock) {
+                    deg = this.targetMotorAngle;
+                }
+                setTiltNative(deg);
+                synchronized (this.tiltLock) {
+                    if (Math.abs(this.targetMotorAngle - deg) < 0.05 || !this.running) {
+                        this.tiltTaskActive = false;
+                        return;
+                    }
+                }
+            }
+            synchronized (this.tiltLock) {
+                this.tiltTaskActive = false;
+            }
+        }, "bbsmocap-kinect-tilt");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    public void setLedMode(int mode) {
+        this.config.set("led_mode", mode);
+        if (this.running) {
+            setLedNative(mode);
+        }
     }
 
     @Override
@@ -88,141 +143,143 @@ public class KinectMocapDevice extends MocapDevice {
         if (this.isConnected()) {
             return true;
         }
-
         if (!libraryAvailable) {
-            this.fail("Kinect native library not available");
+            String diag = this.usbDiagnostic;
+            this.fail(diag != null && !diag.isEmpty()
+                ? diag
+                : "Kinect native bridge (bbs_freenect) missing");
             return false;
         }
 
+        OpenCVNativeLoader.load();
         this.status = DeviceStatus.CONNECTING;
         this.errorMessage = null;
         this.running = true;
 
-        this.captureThread = new Thread(this::captureLoop, "bbsmocap-kinect");
-        this.captureThread.setDaemon(true);
-        this.captureThread.start();
-
+        this.workerThread = new Thread(this::captureLoop, "bbsmocap-kinect");
+        this.workerThread.setDaemon(true);
+        this.workerThread.start();
         return true;
     }
 
     @Override
     public void disconnect() {
         this.running = false;
-
-        Thread thread = this.captureThread;
+        synchronized (this.inferSlotLock) {
+            this.inferSlotLock.notifyAll();
+        }
+        Thread thread = this.workerThread;
         if (thread != null) {
             try {
-                thread.join(2000);
+                thread.join(2500);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
         }
-
-        this.captureThread = null;
-
-        PoseEstimator estimator = this.estimator;
-        this.estimator = null;
-        if (estimator != null) {
+        Thread ai = this.inferThread;
+        if (ai != null) {
             try {
-                estimator.close();
-            } catch (Exception ignored) {
+                ai.join(2500);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
             }
         }
-
+        synchronized (this.inferSlotLock) {
+            if (this.pendingInferBgr != null) {
+                this.pendingInferBgr.release();
+                this.pendingInferBgr = null;
+            }
+            this.pendingInferDepth = null;
+        }
+        this.workerThread = null;
+        this.inferThread = null;
+        this.closeEstimator();
+        this.invalidateEnvironmentCapture();
         this.status = DeviceStatus.DISCONNECTED;
-        this.previewBytes = null;
-    }
-
-    @Override
-    public MocapPose pollData() {
-        return this.isStreaming() ? this.lastPose : null;
-    }
-
-    @Override
-    public boolean calibrate() {
-        this.backgroundRequested = true;
-        return true;
-    }
-
-    @Override
-    public boolean needsCalibration() {
-        return !this.calibrated;
-    }
-
-    @Override
-    public DeviceConfig getConfig() {
-        return this.config;
+        this.lastPose = null;
     }
 
     private void captureLoop() {
         if (!initNative()) {
-            this.fail("Failed to initialize Kinect");
+            this.fail(this.buildInitFailureMessage());
             return;
         }
 
         try {
             setTiltNative(this.motorAngle);
-            setLedNative((int) this.config.getFloat("led_mode", 0));
+            setLedNative(this.config.getInt("led_mode", 1));
 
-            if (!ModelDownloader.isModelPresent()) {
-                ModelDownloader.download((progress) -> {});
+            if (!this.initModels()) {
+                return;
             }
 
-            this.estimator = new PoseEstimator(ModelDownloader.getModelPath());
             this.status = DeviceStatus.STREAMING;
 
-            int width = 640;
-            int height = 480;
-            byte[] rgbBuffer = new byte[width * height * 3];
-            byte[] previewBuffer = new byte[PREVIEW_WIDTH * PREVIEW_HEIGHT * 4];
+            // Dedicated AI thread processes freshest captured frame immediately without slowing camera grab/preview
+            Thread aiThread = new Thread(this::inferenceLoop, "bbsmocap-kinect-ai");
+            aiThread.setDaemon(true);
+            this.inferThread = aiThread;
+            aiThread.start();
 
-            long lastFrameTime = System.currentTimeMillis();
-            int frameCounter = 0;
+            byte[] rgbBytes = new byte[KINECT_WIDTH * KINECT_HEIGHT * 3];
+            short[] depthMm = new short[KINECT_WIDTH * KINECT_HEIGHT];
+            byte[] depthPreviewRgba = new byte[PREVIEW_WIDTH * PREVIEW_HEIGHT * 4];
+
+            Mat rgbMat = new Mat(KINECT_HEIGHT, KINECT_WIDTH, CvType.CV_8UC3);
+            Mat bgrMat = new Mat(KINECT_HEIGHT, KINECT_WIDTH, CvType.CV_8UC3);
 
             while (this.running) {
-                if (!grabFrameNative(rgbBuffer)) {
+                if (!grabFramesNative(rgbBytes, depthMm)) {
+                    try {
+                        Thread.sleep(2L);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        break;
+                    }
                     continue;
                 }
 
-                long now = System.currentTimeMillis();
-                frameCounter++;
-                if (now - lastFrameTime >= 1000) {
-                    this.fps = frameCounter;
-                    frameCounter = 0;
-                    lastFrameTime = now;
-                }
+                rgbMat.put(0, 0, rgbBytes);
+                Imgproc.cvtColor(rgbMat, bgrMat, Imgproc.COLOR_RGB2BGR);
 
-                if (this.backgroundRequested) {
-                    this.backgroundRequested = false;
-                    this.calibrated = true;
-                }
+                this.renderDepthPreview(depthMm, depthPreviewRgba);
+                this.writeSecondaryPreviewRgba(depthPreviewRgba);
 
-                MocapPose pose = new MocapPose();
-                float[] stats = new float[2];
+                Mat prepared = this.prepareWorkingFrame(bgrMat);
+                boolean ownPrepared = prepared != bgrMat;
+                this.writePrimaryPreviewFromBgr(prepared);
 
-                boolean detected = this.detectFromRgb(rgbBuffer, width, height, pose, stats);
+                boolean useDepth = this.config.getBoolean("use_depth_3d", true);
+                short[] depthArg = useDepth ? depthMm : null;
 
-                this.processingTime = stats[1];
-                this.trackingQuality = stats[0];
-
-                if (detected) {
-                    pose.setTimestamp(System.currentTimeMillis());
-                    this.updatePose(pose);
+                if (this.calibration.isCapturing() || !this.environmentCaptured) {
+                    this.processPreparedFrame(prepared, depthArg, KINECT_WIDTH, KINECT_HEIGHT, true);
+                    if (ownPrepared) {
+                        prepared.release();
+                    }
                 } else {
-                    this.lostJoints.clear();
-                    this.lostJoints.addAll(LOST_ALL);
+                    Mat handoffMat = ownPrepared ? prepared : prepared.clone();
+                    short[] handoffDepth = depthArg != null ? java.util.Arrays.copyOf(depthArg, depthArg.length) : null;
+                    synchronized (this.inferSlotLock) {
+                        if (this.pendingInferBgr != null) {
+                            this.pendingInferBgr.release();
+                        }
+                        this.pendingInferBgr = handoffMat;
+                        this.pendingInferDepth = handoffDepth;
+                        this.inferSlotLock.notifyAll();
+                    }
                 }
-
-                this.generatePreview(rgbBuffer, width, height, previewBuffer);
-                this.previewBytes = previewBuffer;
-                this.previewVersion++;
             }
 
+            rgbMat.release();
+            bgrMat.release();
         } catch (Exception e) {
-            System.out.println("[bbsmocap] Kinect capture loop error: " + e);
             e.printStackTrace();
             this.fail(e.getMessage());
         } finally {
+            synchronized (this.inferSlotLock) {
+                this.inferSlotLock.notifyAll();
+            }
             shutdownNative();
             if (this.running) {
                 this.running = false;
@@ -231,112 +288,163 @@ public class KinectMocapDevice extends MocapDevice {
         }
     }
 
-    private boolean detectFromRgb(byte[] rgb, int width, int height, MocapPose pose, float[] stats) {
-        long start = System.nanoTime();
-
-        try {
-            org.opencv.core.Mat frame = new org.opencv.core.Mat(height, width, org.opencv.core.CvType.CV_8UC3);
-            frame.put(0, 0, rgb);
-
-            boolean result = this.estimator.detect(frame, pose, this.lostJoints, stats);
-            frame.release();
-
-            return result;
-        } catch (Exception e) {
-            stats[0] = 0;
-            stats[1] = (System.nanoTime() - start) / 1_000_000.0f;
-            return false;
+    private void inferenceLoop() {
+        while (this.running) {
+            Mat frame;
+            short[] depth;
+            synchronized (this.inferSlotLock) {
+                while (this.running && this.pendingInferBgr == null) {
+                    try {
+                        this.inferSlotLock.wait(50L);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        return;
+                    }
+                }
+                if (!this.running) {
+                    return;
+                }
+                frame = this.pendingInferBgr;
+                depth = this.pendingInferDepth;
+                this.pendingInferBgr = null;
+                this.pendingInferDepth = null;
+            }
+            if (frame != null) {
+                try {
+                    this.processPreparedFrame(frame, depth, KINECT_WIDTH, KINECT_HEIGHT, true);
+                } finally {
+                    frame.release();
+                }
+            }
         }
     }
 
-    private void generatePreview(byte[] rgb, int width, int height, byte[] preview) {
+    private void renderDepthPreview(short[] depthMm, byte[] rgbaOut) {
         int pw = PREVIEW_WIDTH;
         int ph = PREVIEW_HEIGHT;
 
         for (int py = 0; py < ph; py++) {
-            int sy = py * height / ph;
+            int sy = py * KINECT_HEIGHT / ph;
             for (int px = 0; px < pw; px++) {
-                int sx = px * width / pw;
+                int sx = px * KINECT_WIDTH / pw;
+                int mm = depthMm[sy * KINECT_WIDTH + sx] & 0xFFFF;
+                int dst = (py * pw + px) * 4;
 
-                int srcIdx = (sy * width + sx) * 3;
-                int dstIdx = (py * pw + px) * 4;
+                if (mm < 400 || mm >= DEPTH_LUT_MAX_MM) {
+                    rgbaOut[dst] = 16;
+                    rgbaOut[dst + 1] = 20;
+                    rgbaOut[dst + 2] = 28;
+                    rgbaOut[dst + 3] = (byte) 255;
+                    continue;
+                }
 
-                preview[dstIdx + 0] = rgb[srcIdx + 0];
-                preview[dstIdx + 1] = rgb[srcIdx + 1];
-                preview[dstIdx + 2] = rgb[srcIdx + 2];
-                preview[dstIdx + 3] = (byte) 255;
+                int lutIdx = mm * 3;
+                rgbaOut[dst] = DEPTH_LUT_RGB[lutIdx];
+                rgbaOut[dst + 1] = DEPTH_LUT_RGB[lutIdx + 1];
+                rgbaOut[dst + 2] = DEPTH_LUT_RGB[lutIdx + 2];
+                rgbaOut[dst + 3] = (byte) 255;
             }
         }
     }
 
-    private void fail(String message) {
-        this.errorMessage = message;
-        this.status = DeviceStatus.ERROR;
-        this.running = false;
+    private String buildInitFailureMessage() {
+        String diag = this.usbDiagnostic;
+        if (diag != null && !diag.isEmpty()) {
+            return diag;
+        }
+        if (libraryAvailable) {
+            try {
+                int status = getBackendStatusNative();
+                if (status == 2) {
+                    return "Need Kinect v1.8 Runtime or freenect.dll";
+                }
+                if (status == 1) {
+                    return "Kinect not opened: check USB / driver";
+                }
+            } catch (UnsatisfiedLinkError ignored) {
+            }
+        }
+        return "Failed to initialize Kinect Xbox 360";
     }
 
     private static void loadNativeLibrary() {
-        try {
-            String os = System.getProperty("os.name").toLowerCase();
-            String arch = System.getProperty("os.arch").toLowerCase();
+        String os = System.getProperty("os.name", "").toLowerCase();
+        String osDir;
+        String fileName;
+        if (os.contains("win")) {
+            osDir = "windows";
+            fileName = "bbs_freenect.dll";
+        } else if (os.contains("mac")) {
+            osDir = "macos";
+            fileName = "libbbs_freenect.dylib";
+        } else {
+            osDir = "linux";
+            fileName = "libbbs_freenect.so";
+        }
 
-            String libName;
-            if (os.contains("win")) {
-                libName = "freenect";
-            } else if (os.contains("mac")) {
-                libName = "freenect";
-            } else if (os.contains("nix") || os.contains("nux")) {
-                libName = "freenect";
-            } else {
-                libraryAvailable = false;
+        // 1. Check / refresh into config/bbsmocap/natives/<os>/ from bundled mod resource
+        try {
+            Path configRoot;
+            try {
+                configRoot = FabricLoader.getInstance().getConfigDir();
+            } catch (Throwable t) {
+                configRoot = Path.of("config");
+            }
+            Path cfgDir = configRoot.resolve("bbsmocap").resolve("natives").resolve(osDir);
+            Path cfgNative = cfgDir.resolve(fileName);
+            String resPath = "/assets/bbsmocap/natives/" + osDir + "/" + fileName;
+            try (InputStream in = KinectMocapDevice.class.getResourceAsStream(resPath)) {
+                if (in != null) {
+                    byte[] bundled = in.readAllBytes();
+                    boolean needsWrite = !Files.exists(cfgNative) || Files.size(cfgNative) != bundled.length;
+                    if (!needsWrite) {
+                        byte[] disk = Files.readAllBytes(cfgNative);
+                        needsWrite = !java.util.Arrays.equals(bundled, disk);
+                    }
+                    if (needsWrite) {
+                        Files.createDirectories(cfgDir);
+                        Files.write(cfgNative, bundled);
+                    }
+                }
+            }
+            if (Files.exists(cfgNative)) {
+                System.load(cfgNative.toAbsolutePath().toString());
+                libraryAvailable = true;
                 return;
             }
-
-            System.loadLibrary(libName);
-            libraryLoaded = true;
-            libraryAvailable = true;
-            System.out.println("[bbsmocap] Kinect native library loaded");
-
-        } catch (UnsatisfiedLinkError e) {
-            System.out.println("[bbsmocap] Kinect native library not found: " + e.getMessage());
-            libraryAvailable = false;
+        } catch (Throwable ignored) {
         }
-    }
 
-    public static boolean isLibraryAvailable() {
-        return libraryAvailable;
-    }
+        // 2. Check run/natives/<os>/
+        try {
+            Path localNative = Path.of("natives", osDir, fileName);
+            if (Files.exists(localNative)) {
+                System.load(localNative.toAbsolutePath().toString());
+                libraryAvailable = true;
+                return;
+            }
+        } catch (Throwable ignored) {
+        }
 
-    private static final List<String> LOST_ALL = createLostAll();
-
-    public static final int PREVIEW_WIDTH = 320;
-    public static final int PREVIEW_HEIGHT = 240;
-
-    private static List<String> createLostAll() {
-        List<String> joints = new ArrayList<>();
-        joints.add("root");
-        joints.add("spine");
-        joints.add("chest");
-        joints.add("neck");
-        joints.add("head");
-        joints.add("left_shoulder");
-        joints.add("left_arm");
-        joints.add("left_forearm");
-        joints.add("right_shoulder");
-        joints.add("right_arm");
-        joints.add("right_forearm");
-        joints.add("left_hip");
-        joints.add("left_thigh");
-        joints.add("left_shin");
-        joints.add("right_hip");
-        joints.add("right_thigh");
-        joints.add("right_shin");
-        return joints;
+        // 3. Fallback to system library path
+        try {
+            System.loadLibrary("bbs_freenect");
+            libraryAvailable = true;
+        } catch (UnsatisfiedLinkError e) {
+            try {
+                System.loadLibrary("freenect");
+                libraryAvailable = true;
+            } catch (UnsatisfiedLinkError ignored) {
+                libraryAvailable = false;
+            }
+        }
     }
 
     private static native boolean initNative();
     private static native void shutdownNative();
-    private static native boolean grabFrameNative(byte[] rgbBuffer);
+    private static native boolean grabFramesNative(byte[] rgbOut, short[] depthMmOut);
     private static native void setTiltNative(double angle);
     private static native void setLedNative(int mode);
+    static native int getBackendStatusNative();
+    static native boolean checkKinectNative();
 }

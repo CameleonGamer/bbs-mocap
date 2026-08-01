@@ -1,28 +1,31 @@
 package com.bbsmocap.common.devices;
 
 import com.bbsmocap.common.data.MocapBone;
+import com.bbsmocap.common.data.MocapJointId;
 import com.bbsmocap.common.data.MocapPose;
 import org.joml.Quaternionf;
 
-import java.util.Random;
+import java.util.Map;
 
 /**
- * Virtual test device for development and testing.
- * Generates synthetic motion capture data (idle/walk/run/jump cycles).
+ * Optional synthetic 3D test device (disabled by default via BBS settings).
+ * Generates canonical 19-joint 3D poses and synthetic preview frames so the
+ * full pipeline can be tested without physical camera hardware.
  */
 public class VirtualMocapDevice extends MocapDevice {
 
+    public static final String DEVICE_ID = "virtual_test";
+
+    private final DeviceConfig config = new DeviceConfig();
     private float time;
-    private final DeviceConfig config;
-    private final Random random;
+    private long lastPollMs;
 
-    public VirtualMocapDevice(String deviceId, String deviceName) {
-        super(deviceId, deviceName, DeviceType.VIRTUAL);
-        this.config = new DeviceConfig();
-        this.time = 0;
-        this.random = new Random();
+    private final byte[] previewBuffer = new byte[PREVIEW_WIDTH * PREVIEW_HEIGHT * 4];
+    private volatile int previewVersion;
 
-        this.config.set("frequency", 60);
+    public VirtualMocapDevice() {
+        super(DEVICE_ID, "Virtual Test Device", DeviceCategory.VIRTUAL);
+        this.config.set("capture_fps", 30);
         this.config.set("motion_type", "walk");
         this.config.set("walk_speed", 1.0f);
         this.config.set("brightness", 0.5f);
@@ -32,22 +35,26 @@ public class VirtualMocapDevice extends MocapDevice {
 
     @Override
     public boolean connect() {
-        this.status = DeviceStatus.CONNECTING;
-
-        try {
-            Thread.sleep(100);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-        }
-
         this.status = DeviceStatus.STREAMING;
+        this.lastPollMs = System.currentTimeMillis();
+        this.renderSyntheticPreview();
         return true;
     }
 
     @Override
     public void disconnect() {
         this.status = DeviceStatus.DISCONNECTED;
-        this.time = 0;
+        this.time = 0.0f;
+        this.lastPose = null;
+    }
+
+    @Override
+    public boolean calibrateEnvironment() {
+        this.environmentCapturing = true;
+        this.environmentCaptureProgress = 1.0f;
+        this.environmentCaptured = true;
+        this.environmentCapturing = false;
+        return true;
     }
 
     @Override
@@ -56,146 +63,116 @@ public class VirtualMocapDevice extends MocapDevice {
             return null;
         }
 
-        MocapPose pose = MocapPose.createHumanoidSkeleton();
-
-        String motionType = this.config.getString("motion_type", "walk");
-        float speed = this.config.getFloat("walk_speed", 1.0f);
-
-        switch (motionType) {
-            case "idle":
-                this.generateIdleMotion(pose);
-                break;
-            case "run":
-                this.generateRunningMotion(pose, speed);
-                break;
-            case "walk":
-            default:
-                this.generateWalkingMotion(pose, speed);
-                break;
+        long now = System.currentTimeMillis();
+        int targetFps = Math.max(5, Math.min(120, this.config.getInt("capture_fps", 30)));
+        long minDeltaMs = 1000L / targetFps;
+        if (now - this.lastPollMs < minDeltaMs) {
+            return this.lastPose;
         }
 
-        float frequency = this.config.getFloat("frequency", 60.0f);
-        this.time += 1.0f / frequency;
+        float dt = Math.min(0.1f, Math.max(0.001f, (now - this.lastPollMs) / 1000.0f));
+        this.lastPollMs = now;
+        this.time += dt;
+        this.fps = targetFps;
+        this.processingTime = 1.2f;
 
-        this.simulateStatistics(frequency);
+        MocapPose pose = MocapPose.createCanonicalSkeleton();
+        String motion = this.config.getString("motion_type", "walk");
+        float speed = this.config.getFloat("walk_speed", 1.0f);
+
+        switch (motion) {
+            case "idle" -> this.applyIdle(pose);
+            case "run" -> this.applyWalkOrRun(pose, speed * 1.6f, true);
+            default -> this.applyWalkOrRun(pose, speed, false);
+        }
+
+        // Compute normalized 2D preview positions from 3D world coords
+        for (Map.Entry<String, MocapBone> entry : pose.getBones().entrySet()) {
+            MocapBone bone = entry.getValue();
+            float nx = 0.5f + bone.getWorldPosition3D().x * 0.45f;
+            float ny = 0.90f - bone.getWorldPosition3D().y * 0.44f;
+            bone.setPreviewNormalizedPos(nx, ny);
+        }
+        pose.setSubjectBounds(0.28f, 0.12f, 0.72f, 0.92f);
+        pose.setTrackingQuality(98.0f);
+        pose.setTimestamp(now);
 
         this.updatePose(pose);
-
+        this.renderSyntheticPreview();
         return pose;
     }
 
-    private void simulateStatistics(float frequency) {
-        this.fps = Math.round(frequency + (this.random.nextFloat() - 0.5f) * 4.0f);
-        this.processingTime = 4.0f + this.random.nextFloat() * 8.0f;
+    private void applyIdle(MocapPose pose) {
+        float breath = (float) Math.sin(this.time * 2.2f);
+        setRot(pose, MocapJointId.TORSO, breath * 0.04f, 0f, 0f);
+        setRot(pose, MocapJointId.HEAD, 0.03f * breath, 0.15f * (float) Math.sin(this.time * 0.8f), 0f);
+    }
 
-        float drift = (float) Math.sin(this.time * 0.7f) * 8.0f;
-        this.trackingQuality = Math.max(0, Math.min(100, 92.0f + drift + (this.random.nextFloat() - 0.5f) * 4.0f));
+    private void applyWalkOrRun(MocapPose pose, float speed, boolean running) {
+        float phase = this.time * 3.5f * speed;
+        float legAmp = running ? 0.72f : 0.45f;
+        float armAmp = running ? 0.65f : 0.35f;
 
-        this.lostJoints.clear();
+        MocapBone pelvis = pose.getBone(MocapJointId.PELVIS);
+        if (pelvis != null) {
+            pelvis.getPosition().y = Math.abs((float) Math.sin(phase)) * (running ? 0.10f : 0.04f);
+            pelvis.getWorldPosition3D().y += pelvis.getPosition().y;
+            if (running) {
+                pelvis.getRotation().rotateX(0.15f);
+            }
+        }
 
-        if (this.trackingQuality < 45) {
-            this.lostJoints.add("left_hand");
-            this.lostJoints.add("right_hand");
-        } else if (this.trackingQuality < 65) {
-            this.lostJoints.add("right_hand");
+        float lSwing = (float) Math.sin(phase);
+        float rSwing = (float) Math.sin(phase + Math.PI);
+
+        // Canonical world (+X=CharLeft, +Y=Up, +Z=Forward): forward leg/arm swing is rotateX(-angle)
+        setRot(pose, MocapJointId.LEFT_THIGH, -lSwing * legAmp, 0f, 0f);
+        setRot(pose, MocapJointId.LEFT_LEG, Math.max(0f, lSwing) * (running ? 1.0f : 0.55f), 0f, 0f);
+        setRot(pose, MocapJointId.RIGHT_THIGH, -rSwing * legAmp, 0f, 0f);
+        setRot(pose, MocapJointId.RIGHT_LEG, Math.max(0f, rSwing) * (running ? 1.0f : 0.55f), 0f, 0f);
+
+        setRot(pose, MocapJointId.LEFT_ARM, -rSwing * armAmp, 0f, 0f);
+        setRot(pose, MocapJointId.LEFT_FOREARM, -(running ? 0.9f : 0.35f + Math.max(0f, rSwing) * 0.25f), 0f, 0f);
+        setRot(pose, MocapJointId.RIGHT_ARM, -lSwing * armAmp, 0f, 0f);
+        setRot(pose, MocapJointId.RIGHT_FOREARM, -(running ? 0.9f : 0.35f + Math.max(0f, lSwing) * 0.25f), 0f, 0f);
+    }
+
+    private static void setRot(MocapPose pose, String name, float rx, float ry, float rz) {
+        MocapBone bone = pose.getBone(name);
+        if (bone != null) {
+            Quaternionf q = new Quaternionf().rotateZ(rz).rotateY(ry).rotateX(rx);
+            bone.setRotation(q);
         }
     }
 
-    @Override
-    public boolean calibrate() {
-        this.status = DeviceStatus.CALIBRATING;
-
-        try {
-            Thread.sleep(500);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
+    private void renderSyntheticPreview() {
+        float b = this.config.getFloat("brightness", 0.5f);
+        byte shade = (byte) Math.max(12, Math.min(90, Math.round(24 + b * 40)));
+        for (int i = 0; i < this.previewBuffer.length; i += 4) {
+            this.previewBuffer[i] = shade;
+            this.previewBuffer[i + 1] = (byte) Math.min(255, shade + 6);
+            this.previewBuffer[i + 2] = (byte) Math.min(255, shade + 14);
+            this.previewBuffer[i + 3] = (byte) 255;
         }
+        this.previewVersion++;
+    }
 
-        this.status = DeviceStatus.STREAMING;
+    @Override
+    public boolean getPrimaryPreviewBytes(byte[] rgbaOut) {
+        if (rgbaOut.length != this.previewBuffer.length) {
+            return false;
+        }
+        System.arraycopy(this.previewBuffer, 0, rgbaOut, 0, this.previewBuffer.length);
         return true;
     }
 
     @Override
-    public boolean needsCalibration() {
-        return false;
+    public int getPrimaryPreviewVersion() {
+        return this.previewVersion;
     }
 
     @Override
     public DeviceConfig getConfig() {
         return this.config;
-    }
-
-    private void generateIdleMotion(MocapPose pose) {
-        float breathe = (float) Math.sin(this.time * 2.0f) * 0.02f;
-
-        MocapBone chest = pose.getBone("chest");
-        if (chest != null) {
-            chest.getPosition().y += breathe;
-
-            Quaternionf rotation = new Quaternionf();
-            rotation.rotateX(breathe * 0.5f);
-            chest.setRotation(rotation);
-        }
-
-        MocapBone head = pose.getBone("head");
-        if (head != null) {
-            Quaternionf headRot = new Quaternionf();
-            headRot.rotateY((float) Math.sin(this.time * 0.5f) * 0.1f);
-            head.setRotation(headRot);
-        }
-    }
-
-    private void generateWalkingMotion(MocapPose pose, float speed) {
-        float cycle = this.time * 3.0f;
-        float cycleOffset = cycle + (float) Math.PI;
-
-        MocapBone root = pose.getBone("root");
-        if (root != null) {
-            float bobbing = (float) Math.abs(Math.sin(cycle)) * 0.05f;
-            root.getPosition().y -= bobbing;
-        }
-
-        this.swingLeg(pose, "left_thigh", cycle, speed);
-        this.swingLeg(pose, "right_thigh", cycleOffset, speed);
-        this.swingArm(pose, "left_arm", cycleOffset, speed);
-        this.swingArm(pose, "right_arm", cycle, speed);
-    }
-
-    private void generateRunningMotion(MocapPose pose, float speed) {
-        float cycle = this.time * 5.0f;
-        float cycleOffset = cycle + (float) Math.PI;
-
-        MocapBone root = pose.getBone("root");
-        if (root != null) {
-            float bobbing = (float) Math.abs(Math.sin(cycle)) * 0.1f;
-            root.getPosition().y -= bobbing;
-
-            Quaternionf rotation = new Quaternionf();
-            rotation.rotateX(0.2f);
-            root.setRotation(rotation);
-        }
-
-        this.swingLeg(pose, "left_thigh", cycle, speed * 1.6f);
-        this.swingLeg(pose, "right_thigh", cycleOffset, speed * 1.6f);
-        this.swingArm(pose, "left_arm", cycleOffset, speed * 1.2f);
-        this.swingArm(pose, "right_arm", cycle, speed * 1.2f);
-    }
-
-    private void swingLeg(MocapPose pose, String boneName, float cycle, float speed) {
-        MocapBone bone = pose.getBone(boneName);
-        if (bone != null) {
-            Quaternionf rotation = new Quaternionf();
-            rotation.rotateX((float) Math.sin(cycle) * 0.5f * speed);
-            bone.setRotation(rotation);
-        }
-    }
-
-    private void swingArm(MocapPose pose, String boneName, float cycle, float speed) {
-        MocapBone bone = pose.getBone(boneName);
-        if (bone != null) {
-            Quaternionf rotation = new Quaternionf();
-            rotation.rotateX((float) Math.sin(cycle) * 0.3f * speed);
-            bone.setRotation(rotation);
-        }
     }
 }

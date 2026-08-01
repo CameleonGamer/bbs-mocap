@@ -3,39 +3,31 @@ package com.bbsmocap.common.recording;
 import com.bbsmocap.common.data.MocapPose;
 import com.bbsmocap.common.devices.MocapDevice;
 import com.bbsmocap.common.devices.MocapDeviceManager;
-import mchorse.bbs_mod.data.DataParser;
-import mchorse.bbs_mod.data.DataStringifier;
-import mchorse.bbs_mod.data.types.BaseType;
-import mchorse.bbs_mod.data.types.ListType;
-import mchorse.bbs_mod.data.types.MapType;
 
-import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Records motion capture data frames from devices.
- *
- * The recorder listens to the device manager and accumulates every
- * received pose into a buffer while recording is active. Recordings
- * can be saved to and loaded from JSON files.
+ * Records live poses from the active MocapDevice into a MocapClip (.mocap.json v2).
  */
 public class MocapRecorder implements MocapDeviceManager.DeviceListener {
 
-    private static final int FORMAT_VERSION = 1;
+    private static MocapRecorder instance;
 
     private final MocapDeviceManager manager;
-    private final List<MocapPose> frames;
-    private boolean recording;
+    private final MocapClip clip = new MocapClip();
+    private volatile boolean recording;
+    private long startTimestampMs;
+
+    public static synchronized MocapRecorder getInstance() {
+        if (instance == null) {
+            instance = new MocapRecorder(MocapDeviceManager.getInstance());
+        }
+        return instance;
+    }
 
     public MocapRecorder(MocapDeviceManager manager) {
         this.manager = manager;
-        this.frames = new ArrayList<>();
-        this.recording = false;
-
         this.manager.addListener(this);
     }
 
@@ -44,93 +36,57 @@ public class MocapRecorder implements MocapDeviceManager.DeviceListener {
     }
 
     public int getFrameCount() {
-        return this.frames.size();
+        return this.clip.getFrameCount();
+    }
+
+    public long getDurationMs() {
+        return this.recording ? Math.max(0L, System.currentTimeMillis() - this.startTimestampMs) : this.clip.getDurationMs();
+    }
+
+    public MocapClip getClip() {
+        return this.clip;
     }
 
     public List<MocapPose> getFrames() {
-        return this.frames;
+        return this.clip.getFrames();
     }
 
-    public void start() {
-        this.frames.clear();
+    public synchronized boolean start() {
+        MocapDevice active = this.manager.getActiveDevice();
+        if (active == null || !active.canTransmitMotion()) {
+            return false;
+        }
+
+        this.clip.clear();
+        this.clip.setSourceDevice(active.getDeviceName());
+        this.clip.setTargetFps(active.getConfig() != null ? active.getConfig().getInt("capture_fps", 30) : 30);
+        this.startTimestampMs = System.currentTimeMillis();
         this.recording = true;
+        return true;
     }
 
-    public void stop() {
+    public synchronized void stop() {
         this.recording = false;
     }
 
-    public MocapPose getLastFrame() {
-        if (this.frames.isEmpty()) {
-            return null;
-        }
-
-        return this.frames.get(this.frames.size() - 1);
+    public synchronized boolean save(Path file) {
+        return this.clip.save(file);
     }
 
-    public boolean save(Path file) {
-        MapType root = new MapType();
-        root.putInt("Version", FORMAT_VERSION);
-
-        ListType framesList = new ListType();
-        for (MocapPose pose : this.frames) {
-            framesList.add(pose.toData());
-        }
-        root.put("Frames", framesList);
-
-        DataStringifier stringifier = new DataStringifier();
-        stringifier.jsonLike();
-
-        try {
-            if (file.getParent() != null) {
-                Files.createDirectories(file.getParent());
-            }
-            Files.write(file, stringifier.toString(root).getBytes(StandardCharsets.UTF_8));
-            return true;
-        } catch (IOException e) {
-            e.printStackTrace();
-            return false;
-        }
-    }
-
-    public boolean load(Path file) {
-        try {
-            if (!Files.exists(file)) {
-                return false;
-            }
-
-            BaseType data = DataParser.parse(new String(Files.readAllBytes(file), StandardCharsets.UTF_8));
-            if (data == null || !data.isMap()) {
-                return false;
-            }
-
-            MapType root = data.asMap();
-            if (root.getInt("Version", 0) != FORMAT_VERSION) {
-                return false;
-            }
-
-            this.frames.clear();
-
-            ListType framesList = root.getList("Frames");
-            if (framesList != null) {
-                for (BaseType frameData : framesList) {
-                    MocapPose pose = new MocapPose();
-                    pose.fromData(frameData);
-                    this.frames.add(pose);
-                }
-            }
-
-            return true;
-        } catch (IOException e) {
-            e.printStackTrace();
-            return false;
-        }
+    public synchronized boolean load(Path file) {
+        return this.clip.load(file);
     }
 
     @Override
-    public void onDataReceived(MocapDevice device, MocapPose pose) {
-        if (this.recording) {
-            this.frames.add(pose.clonePose());
+    public synchronized void onDataReceived(MocapDevice device, MocapPose pose) {
+        if (!this.recording || device != this.manager.getActiveDevice() || !device.canTransmitMotion()) {
+            return;
         }
+
+        MocapPose frame = pose.clonePose();
+        long now = System.currentTimeMillis();
+        frame.setTimestamp(now);
+        frame.setTimeMs(Math.max(0L, now - this.startTimestampMs));
+        this.clip.addFrame(frame);
     }
 }
