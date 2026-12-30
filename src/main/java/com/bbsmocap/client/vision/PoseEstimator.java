@@ -51,6 +51,9 @@ public interface PoseEstimator extends AutoCloseable {
 
     default void resetNeutralCalibration() {}
 
+    /** Forgets the subject and every reference: the next frame comes from another scene. */
+    default void resetTracking() {}
+
     default boolean isNeutralCalibrated() {
         return false;
     }

@@ -72,7 +72,6 @@ public class VideoFileMocapDevice extends VideoCaptureDeviceBase {
             // Called on every key press in the path field: keep playing until it names another file
             if (isExistingFile(clean) && !clean.equals(this.playingPath)) {
                 this.reloadVideoRequested = true;
-                this.resetNeutralCalibration();
             }
         }
     }
@@ -231,7 +230,11 @@ public class VideoFileMocapDevice extends VideoCaptureDeviceBase {
                 if (this.reloadVideoRequested) {
                     this.reloadVideoRequested = false;
                     capture.release();
+                    String previousPath = this.playingPath;
                     capture = openCurrentVideo();
+                    if (!this.playingPath.equals(previousPath)) {
+                        this.resetTracking();
+                    }
                     if (capture == null || !capture.isOpened()) {
                         this.failUnreadable();
                         break;

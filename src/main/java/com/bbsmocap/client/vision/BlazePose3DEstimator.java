@@ -839,6 +839,15 @@ public class BlazePose3DEstimator implements PoseEstimator {
     }
 
     @Override
+    public void resetTracking() {
+        this.solver.reset();
+        this.subjectDepth.reset();
+        this.hasPrevRoi = false;
+        this.roiVelX = 0.0f;
+        this.roiVelY = 0.0f;
+    }
+
+    @Override
     public boolean isNeutralCalibrated() {
         return this.solver.isNeutralCalibrated();
     }

@@ -55,6 +55,8 @@ public abstract class VideoCaptureDeviceBase extends MocapDevice {
     private long fpsWindowStartMs;
     private int fpsFrameCount;
     private long lastInferenceNs;
+    private int trackedWidth;
+    private int trackedHeight;
 
     protected VideoCaptureDeviceBase(String deviceId, String deviceName, DeviceCategory category) {
         super(deviceId, deviceName, category);
@@ -241,6 +243,22 @@ public abstract class VideoCaptureDeviceBase extends MocapDevice {
             if (this.estimator != null) {
                 this.estimator.resetNeutralCalibration();
             }
+        }
+    }
+
+    /**
+     * The next frames show another scene. Call it from the capture thread, between two frames: from
+     * another thread, a last frame of the old scene could still set the new references.
+     */
+    protected void resetTracking() {
+        this.pendingNeutralZero = false;
+        this.neutralCalibrated = false;
+        this.neutralCalibratedAtMs = 0L;
+        synchronized (this.estimatorLock) {
+            if (this.estimator != null) {
+                this.estimator.resetTracking();
+            }
+            this.calibration.getFloorDetector().reset();
         }
     }
 
@@ -440,6 +458,15 @@ public abstract class VideoCaptureDeviceBase extends MocapDevice {
             return;
         }
         this.lastInferenceNs = nowNs;
+
+        // A phone was turned: every reference in pixels belongs to the old format
+        if (working.cols() != this.trackedWidth || working.rows() != this.trackedHeight) {
+            if (this.trackedWidth > 0) {
+                this.resetTracking();
+            }
+            this.trackedWidth = working.cols();
+            this.trackedHeight = working.rows();
+        }
 
         MocapPose pose = null;
         float[] stats = new float[2];
