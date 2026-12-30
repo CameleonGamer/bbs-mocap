@@ -51,6 +51,8 @@ public class CanonicalPoseSolver {
         public float pelvisPxX;
         public float pelvisPxY;
         public float depthMeters = 1.8f;
+        /** False until a distance was measured: depthMeters is then only a default. */
+        public boolean depthKnown = true;
         public float minX;
         public float minY;
         public float maxX;
@@ -134,7 +136,7 @@ public class CanonicalPoseSolver {
         float quatDeadzoneRad = (float) Math.toRadians(0.45f + smooth * 1.65f);
 
         float rootDepthMeters = Math.max(0.55f, Math.min(6.0f, in.depthMeters));
-        if (this.baseRootDepthMeters < 0.0f) {
+        if (this.baseRootDepthMeters < 0.0f && in.depthKnown) {
             this.baseRootDepthMeters = rootDepthMeters;
         }
         if (!this.hasBaseHipPx) {
@@ -235,7 +237,8 @@ public class CanonicalPoseSolver {
         // Compute pelvis X/Z translation and gravity-leveled Y elevation (jump + crouch)
         float fy = FloorDetector.estimateFocalY(in.imgHeight);
         float rawPelvisX = ((in.pelvisPxX - this.baseHipPxX) / fy) * rootDepthMeters * this.statureScale;
-        float rawPelvisZ = Math.max(-1.5f, Math.min(1.5f, (this.baseRootDepthMeters - rootDepthMeters) * this.statureScale));
+        float baseDepth = this.baseRootDepthMeters < 0.0f ? rootDepthMeters : this.baseRootDepthMeters;
+        float rawPelvisZ = Math.max(-1.5f, Math.min(1.5f, (baseDepth - rootDepthMeters) * this.statureScale));
         if (this.neutralCalibrated && Math.abs(this.yawZeroRad) > 1e-4f) {
             float cos = (float) Math.cos(-this.yawZeroRad);
             float sin = (float) Math.sin(-this.yawZeroRad);
@@ -681,7 +684,7 @@ public class CanonicalPoseSolver {
     }
 
     private void captureNeutralBaseline(CanonicalInput in, float rootDepthMeters) {
-        this.baseRootDepthMeters = rootDepthMeters;
+        this.baseRootDepthMeters = in.depthKnown ? rootDepthMeters : -1.0f;
         this.baseHipPxX = in.pelvisPxX;
         this.baseHipPxY = in.pelvisPxY;
         this.hasBaseHipPx = true;

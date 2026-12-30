@@ -62,7 +62,7 @@ public class NvidiaMaxinePoseEstimator implements PoseEstimator {
 
     private long nativeHandle;
     private final CanonicalPoseSolver solver = new CanonicalPoseSolver();
-    private float prevDepthMeters = 1.8f;
+    private final SubjectDepth subjectDepth = new SubjectDepth();
 
     private final float[] kp2dBuf = new float[MAX_KP * 2];
     private final float[] kp3dBuf = new float[MAX_KP * 3];
@@ -246,6 +246,7 @@ public class NvidiaMaxinePoseEstimator implements PoseEstimator {
         in.maxX = this.bboxBuf[0] + this.bboxBuf[2];
         in.maxY = this.bboxBuf[1] + this.bboxBuf[3];
         in.depthMeters = this.estimateDepthMeters(width, height, depthMm, depthWidth, depthHeight);
+        in.depthKnown = this.subjectDepth.isKnown();
 
         float quality = this.solver.solve(in, floorDetector, outPose);
         outStats[0] = quality;
@@ -260,24 +261,19 @@ public class NvidiaMaxinePoseEstimator implements PoseEstimator {
             float torsoX = (this.kp2dBuf[NV_LEFT_SHOULDER * 2] + this.kp2dBuf[NV_RIGHT_SHOULDER * 2]) * 0.5f;
             float torsoY = (this.kp2dBuf[NV_LEFT_SHOULDER * 2 + 1] + this.kp2dBuf[NV_RIGHT_SHOULDER * 2 + 1]) * 0.5f;
             int medianMm = sampleTorsoDepthMm(
-                depthMm, depthW, depthH, imgW, imgH, pelvisX, pelvisY, torsoX, torsoY, this.prevDepthMeters
+                depthMm, depthW, depthH, imgW, imgH, pelvisX, pelvisY, torsoX, torsoY, this.subjectDepth.previousOrZero()
             );
             if (medianMm > 400 && medianMm < 5000) {
                 float cand = medianMm / 1000.0f;
-                if (Math.abs(cand - this.prevDepthMeters) < 0.55f) {
-                    this.prevDepthMeters = this.prevDepthMeters * 0.65f + cand * 0.35f;
-                } else {
-                    this.prevDepthMeters = this.prevDepthMeters * 0.90f + cand * 0.10f;
-                }
-                return this.prevDepthMeters;
+                return this.subjectDepth.updateFromSensor(cand);
             }
         }
         float zRaw = this.kp3dBuf[NV_PELVIS * 3 + 2];
         float zMeters = Math.abs(zRaw) > 10.0f ? Math.abs(zRaw) * 0.01f : Math.abs(zRaw);
         if (zMeters > 0.55f && zMeters < 6.0f) {
-            this.prevDepthMeters = this.prevDepthMeters * 0.75f + zMeters * 0.25f;
+            this.subjectDepth.update(zMeters, 0.25f);
         }
-        return this.prevDepthMeters;
+        return this.subjectDepth.get();
     }
 
     static int sampleTorsoDepthMm(

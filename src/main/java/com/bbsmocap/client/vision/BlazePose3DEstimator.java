@@ -98,7 +98,7 @@ public class BlazePose3DEstimator implements PoseEstimator {
     private float prevHipX, prevHipY;
     private float prevFullX, prevFullY;
     private float roiVelX, roiVelY;
-    private float prevDepthMeters = 1.8f;
+    private final SubjectDepth subjectDepth = new SubjectDepth();
 
     public BlazePose3DEstimator(Path detModelPath, Path poseModelPath) throws OrtException {
         this(detModelPath, poseModelPath, "BlazePose 3D");
@@ -737,6 +737,7 @@ public class BlazePose3DEstimator implements PoseEstimator {
         in.pelvisPxX = (r.screen[MP_LEFT_HIP * 5] + r.screen[MP_RIGHT_HIP * 5]) * 0.5f;
         in.pelvisPxY = (r.screen[MP_LEFT_HIP * 5 + 1] + r.screen[MP_RIGHT_HIP * 5 + 1]) * 0.5f;
         in.depthMeters = this.estimateDepthMeters(r, imgW, imgH, depthMm, depthW, depthH);
+        in.depthKnown = this.subjectDepth.isKnown();
         in.minX = r.minX;
         in.minY = r.minY;
         in.maxX = r.maxX;
@@ -754,16 +755,11 @@ public class BlazePose3DEstimator implements PoseEstimator {
             float shX = (r.screen[MP_LEFT_SHOULDER * 5] + r.screen[MP_RIGHT_SHOULDER * 5]) * 0.5f;
             float shY = (r.screen[MP_LEFT_SHOULDER * 5 + 1] + r.screen[MP_RIGHT_SHOULDER * 5 + 1]) * 0.5f;
             int medianMm = NvidiaMaxinePoseEstimator.sampleTorsoDepthMm(
-                depthMm, depthW, depthH, imgW, imgH, hx, hy, shX, shY, this.prevDepthMeters
+                depthMm, depthW, depthH, imgW, imgH, hx, hy, shX, shY, this.subjectDepth.previousOrZero()
             );
             if (medianMm > 400 && medianMm < 5000) {
                 float cand = medianMm / 1000.0f;
-                if (Math.abs(cand - this.prevDepthMeters) < 0.55f) {
-                    this.prevDepthMeters = this.prevDepthMeters * 0.65f + cand * 0.35f;
-                } else {
-                    this.prevDepthMeters = this.prevDepthMeters * 0.90f + cand * 0.10f;
-                }
-                return this.prevDepthMeters;
+                return this.subjectDepth.updateFromSensor(cand);
             }
         }
 
@@ -779,9 +775,9 @@ public class BlazePose3DEstimator implements PoseEstimator {
         if (pxPerMeter > 20.0f) {
             float fy = FloorDetector.estimateFocalY(imgH);
             float est = Math.max(0.55f, Math.min(6.0f, fy / pxPerMeter));
-            this.prevDepthMeters = this.prevDepthMeters * 0.8f + est * 0.2f;
+            this.subjectDepth.update(est, 0.2f);
         }
-        return this.prevDepthMeters;
+        return this.subjectDepth.get();
     }
 
     @SuppressWarnings("unused")
