@@ -1,15 +1,10 @@
 package com.bbsmocap.common.actor;
 
+import com.bbsmocap.common.data.DataFiles;
 import com.bbsmocap.common.data.MocapJointId;
-import mchorse.bbs_mod.data.DataParser;
-import mchorse.bbs_mod.data.DataStringifier;
-import mchorse.bbs_mod.data.types.BaseType;
 import mchorse.bbs_mod.data.types.MapType;
 import net.fabricmc.loader.api.FabricLoader;
 
-import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -146,50 +141,23 @@ public class MocapActorConfig {
         }
         root.put("Joints", jointsMap);
 
-        DataStringifier stringifier = new DataStringifier();
-        stringifier.jsonLike();
-        try {
-            Path path = this.getConfigPath();
-            if (path.getParent() != null) {
-                Files.createDirectories(path.getParent());
-            }
-            Files.write(path, stringifier.toString(root).getBytes(StandardCharsets.UTF_8));
-            return true;
-        } catch (IOException e) {
-            e.printStackTrace();
-            return false;
-        }
+        return DataFiles.writeMap(this.getConfigPath(), root);
     }
 
     public synchronized boolean load() {
-        Path path = this.getConfigPath();
-        if (!Files.exists(path)) {
+        MapType root = DataFiles.readMap(this.getConfigPath());
+        if (root == null) {
             return false;
         }
-        try {
-            BaseType parsed = DataParser.parse(Files.readString(path, StandardCharsets.UTF_8));
-            if (parsed == null || !parsed.isMap()) {
-                return false;
-            }
-            MapType root = parsed.asMap();
-            String preset = root.getString("Preset", PRESET_EMOTICONS);
-            this.applyPreset(preset);
+        this.applyPreset(root.getString("Preset", PRESET_EMOTICONS));
 
-            MapType jointsMap = root.getMap("Joints");
-            if (jointsMap != null) {
-                for (String key : JOINTS) {
-                    if (jointsMap.has(key)) {
-                        MocapJointConfig cfg = this.joints.get(key);
-                        if (cfg != null) {
-                            cfg.fromData(jointsMap.getMap(key));
-                        }
-                    }
-                }
+        MapType jointsMap = root.getMap("Joints");
+        for (String key : JOINTS) {
+            MocapJointConfig cfg = this.joints.get(key);
+            if (cfg != null && jointsMap.has(key)) {
+                cfg.fromData(jointsMap.getMap(key));
             }
-            return true;
-        } catch (IOException e) {
-            e.printStackTrace();
-            return false;
         }
+        return true;
     }
 }

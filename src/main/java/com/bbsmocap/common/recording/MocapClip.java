@@ -1,15 +1,11 @@
 package com.bbsmocap.common.recording;
 
+import com.bbsmocap.common.data.DataFiles;
 import com.bbsmocap.common.data.MocapPose;
-import mchorse.bbs_mod.data.DataParser;
-import mchorse.bbs_mod.data.DataStringifier;
 import mchorse.bbs_mod.data.types.BaseType;
 import mchorse.bbs_mod.data.types.ListType;
 import mchorse.bbs_mod.data.types.MapType;
 
-import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -383,34 +379,31 @@ public class MocapClip {
     }
 
     public boolean save(Path file) {
-        DataStringifier stringifier = new DataStringifier();
-        stringifier.jsonLike();
-
-        try {
-            if (file.getParent() != null) {
-                Files.createDirectories(file.getParent());
-            }
-            Files.write(file, stringifier.toString(this.toData()).getBytes(StandardCharsets.UTF_8));
-            return true;
-        } catch (IOException e) {
-            e.printStackTrace();
-            return false;
-        }
+        return DataFiles.writeMap(file, this.toData());
     }
 
+    /**
+     * Loads a clip. A missing or damaged file returns false and leaves this clip untouched.
+     */
     public boolean load(Path file) {
-        try {
-            if (!Files.exists(file)) {
-                return false;
-            }
-            BaseType data = DataParser.parse(Files.readString(file, StandardCharsets.UTF_8));
-            if (data == null || !data.isMap()) {
-                return false;
-            }
-            return this.fromData(data.asMap());
-        } catch (IOException e) {
-            e.printStackTrace();
+        MapType root = DataFiles.readMap(file);
+        if (root == null) {
             return false;
         }
+        MocapClip loaded = new MocapClip();
+        try {
+            if (!loaded.fromData(root)) {
+                return false;
+            }
+        } catch (RuntimeException e) {
+            System.err.println("[bbsmocap] Damaged recording " + file + ": " + e);
+            return false;
+        }
+        this.sourceDevice = loaded.sourceDevice;
+        this.targetFps = loaded.targetFps;
+        this.playbackSpeed = loaded.playbackSpeed;
+        this.frames.clear();
+        this.frames.addAll(loaded.frames);
+        return true;
     }
 }
