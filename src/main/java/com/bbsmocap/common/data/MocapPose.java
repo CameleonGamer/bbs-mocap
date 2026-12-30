@@ -242,6 +242,13 @@ public class MocapPose {
             map.put("Bounds", bounds);
         }
 
+        if (this.hasFloor) {
+            MapType floor = new MapType();
+            floor.putFloat("NormY", this.floorNormY);
+            floor.putFloat("CameraTilt", this.cameraTiltDeg);
+            map.put("Floor", floor);
+        }
+
         ListType bonesList = new ListType();
         for (MocapBone bone : this.bones.values()) {
             bonesList.add(bone.toData());
@@ -272,8 +279,9 @@ public class MocapPose {
             }
         }
 
-        MapType bounds = map.getMap("Bounds");
-        if (bounds != null) {
+        // MapType.getMap() returns an empty map (never null) for a missing key
+        if (map.has("Bounds")) {
+            MapType bounds = map.getMap("Bounds");
             this.setSubjectBounds(
                 bounds.getFloat("MinX", 0),
                 bounds.getFloat("MinY", 0),
@@ -283,6 +291,9 @@ public class MocapPose {
         } else {
             this.clearSubjectBounds();
         }
+
+        MapType floor = map.getMap("Floor");
+        this.setFloorInfo(map.has("Floor"), floor.getFloat("NormY", 0.90f), floor.getFloat("CameraTilt", 0.0f));
 
         ListType bonesList = map.getList("Bones");
         if (bonesList != null) {
@@ -319,34 +330,37 @@ public class MocapPose {
     }
 
     /**
-     * Creates a canonical 19-joint humanoid skeleton matching all 12 PDF groups.
+     * Creates a canonical 19-joint humanoid skeleton matching all 12 PDF groups
+     * (+X = character left, +Y = up, +Z = forward). As in CanonicalPoseSolver, the pelvis
+     * local position is an offset from the rest pose, not a height above the ground.
      */
     public static MocapPose createCanonicalSkeleton() {
         MocapPose pose = new MocapPose();
 
         MocapBone pelvis = addCanonicalBone(pose, MocapJointId.PELVIS, null, 0f, 0.92f, 0f);
+        pelvis.setPosition(0f, 0f, 0f);
         MocapBone abdomen = addCanonicalBone(pose, MocapJointId.ABDOMEN, pelvis, 0f, 1.08f, 0f);
         MocapBone torso = addCanonicalBone(pose, MocapJointId.TORSO, abdomen, 0f, 1.32f, 0f);
         MocapBone neck = addCanonicalBone(pose, MocapJointId.NECK, torso, 0f, 1.48f, 0f);
         addCanonicalBone(pose, MocapJointId.HEAD, neck, 0f, 1.66f, 0f);
 
-        MocapBone lShoulder = addCanonicalBone(pose, MocapJointId.LEFT_SHOULDER, torso, -0.14f, 1.42f, 0f);
-        MocapBone lArm = addCanonicalBone(pose, MocapJointId.LEFT_ARM, lShoulder, -0.22f, 1.40f, 0f);
-        MocapBone lForearm = addCanonicalBone(pose, MocapJointId.LEFT_FOREARM, lArm, -0.28f, 1.12f, 0f);
-        addCanonicalBone(pose, MocapJointId.LEFT_HAND, lForearm, -0.32f, 0.86f, 0f);
+        MocapBone lShoulder = addCanonicalBone(pose, MocapJointId.LEFT_SHOULDER, torso, 0.14f, 1.42f, 0f);
+        MocapBone lArm = addCanonicalBone(pose, MocapJointId.LEFT_ARM, lShoulder, 0.22f, 1.40f, 0f);
+        MocapBone lForearm = addCanonicalBone(pose, MocapJointId.LEFT_FOREARM, lArm, 0.28f, 1.12f, 0f);
+        addCanonicalBone(pose, MocapJointId.LEFT_HAND, lForearm, 0.32f, 0.86f, 0f);
 
-        MocapBone rShoulder = addCanonicalBone(pose, MocapJointId.RIGHT_SHOULDER, torso, 0.14f, 1.42f, 0f);
-        MocapBone rArm = addCanonicalBone(pose, MocapJointId.RIGHT_ARM, rShoulder, 0.22f, 1.40f, 0f);
-        MocapBone rForearm = addCanonicalBone(pose, MocapJointId.RIGHT_FOREARM, rArm, 0.28f, 1.12f, 0f);
-        addCanonicalBone(pose, MocapJointId.RIGHT_HAND, rForearm, 0.32f, 0.86f, 0f);
+        MocapBone rShoulder = addCanonicalBone(pose, MocapJointId.RIGHT_SHOULDER, torso, -0.14f, 1.42f, 0f);
+        MocapBone rArm = addCanonicalBone(pose, MocapJointId.RIGHT_ARM, rShoulder, -0.22f, 1.40f, 0f);
+        MocapBone rForearm = addCanonicalBone(pose, MocapJointId.RIGHT_FOREARM, rArm, -0.28f, 1.12f, 0f);
+        addCanonicalBone(pose, MocapJointId.RIGHT_HAND, rForearm, -0.32f, 0.86f, 0f);
 
-        MocapBone lThigh = addCanonicalBone(pose, MocapJointId.LEFT_THIGH, pelvis, -0.11f, 0.90f, 0f);
-        MocapBone lLeg = addCanonicalBone(pose, MocapJointId.LEFT_LEG, lThigh, -0.11f, 0.48f, 0f);
-        addCanonicalBone(pose, MocapJointId.LEFT_FOOT, lLeg, -0.11f, 0.08f, 0.06f);
+        MocapBone lThigh = addCanonicalBone(pose, MocapJointId.LEFT_THIGH, pelvis, 0.11f, 0.90f, 0f);
+        MocapBone lLeg = addCanonicalBone(pose, MocapJointId.LEFT_LEG, lThigh, 0.11f, 0.48f, 0f);
+        addCanonicalBone(pose, MocapJointId.LEFT_FOOT, lLeg, 0.11f, 0.08f, 0.06f);
 
-        MocapBone rThigh = addCanonicalBone(pose, MocapJointId.RIGHT_THIGH, pelvis, 0.11f, 0.90f, 0f);
-        MocapBone rLeg = addCanonicalBone(pose, MocapJointId.RIGHT_LEG, rThigh, 0.11f, 0.48f, 0f);
-        addCanonicalBone(pose, MocapJointId.RIGHT_FOOT, rLeg, 0.11f, 0.08f, 0.06f);
+        MocapBone rThigh = addCanonicalBone(pose, MocapJointId.RIGHT_THIGH, pelvis, -0.11f, 0.90f, 0f);
+        MocapBone rLeg = addCanonicalBone(pose, MocapJointId.RIGHT_LEG, rThigh, -0.11f, 0.48f, 0f);
+        addCanonicalBone(pose, MocapJointId.RIGHT_FOOT, rLeg, -0.11f, 0.08f, 0.06f);
 
         pose.setRootBone(MocapJointId.PELVIS);
         return pose;

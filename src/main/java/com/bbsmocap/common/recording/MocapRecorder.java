@@ -17,6 +17,7 @@ public class MocapRecorder implements MocapDeviceManager.DeviceListener {
     private final MocapDeviceManager manager;
     private final MocapClip clip = new MocapClip();
     private volatile boolean recording;
+    private MocapDevice source;
     private long startTimestampMs;
 
     public static synchronized MocapRecorder getInstance() {
@@ -60,6 +61,7 @@ public class MocapRecorder implements MocapDeviceManager.DeviceListener {
         this.clip.clear();
         this.clip.setSourceDevice(active.getDeviceName());
         this.clip.setTargetFps(active.getConfig() != null ? active.getConfig().getInt("capture_fps", 30) : 30);
+        this.source = active;
         this.startTimestampMs = System.currentTimeMillis();
         this.recording = true;
         return true;
@@ -88,5 +90,12 @@ public class MocapRecorder implements MocapDeviceManager.DeviceListener {
         frame.setTimestamp(now);
         frame.setTimeMs(Math.max(0L, now - this.startTimestampMs));
         this.clip.addFrame(frame);
+    }
+
+    @Override
+    public synchronized void onDeviceDisconnected(MocapDevice device) {
+        if (device == this.source) {
+            this.stop();
+        }
     }
 }

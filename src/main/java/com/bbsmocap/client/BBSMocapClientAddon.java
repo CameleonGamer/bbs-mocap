@@ -1,6 +1,7 @@
 package com.bbsmocap.client;
 
 import com.bbsmocap.client.devices.KinectScanner;
+import com.bbsmocap.client.devices.VideoCaptureDeviceBase;
 import com.bbsmocap.client.devices.WebcamScanner;
 import com.bbsmocap.client.network.SmartphoneLanServer;
 import com.bbsmocap.client.ui.film.MocapFilmIntegration;
@@ -50,9 +51,13 @@ public class BBSMocapClientAddon implements BBSAddonMod {
         } catch (Throwable ignored) {}
         try {
             MocapDeviceManager manager = MocapDeviceManager.getInstance();
-            MocapDevice active = manager.getActiveDevice();
-            if (active != null && active.isConnected()) {
-                manager.disconnectDevice(active.getDeviceId());
+            manager.disconnectAll();
+            // Let the native camera handles close before the JVM exits
+            long deadline = System.currentTimeMillis() + 2500L;
+            for (MocapDevice device : manager.getAllDevices()) {
+                if (device instanceof VideoCaptureDeviceBase video) {
+                    video.awaitWorkerEnd(deadline - System.currentTimeMillis());
+                }
             }
         } catch (Throwable ignored) {}
     }
@@ -60,6 +65,7 @@ public class BBSMocapClientAddon implements BBSAddonMod {
     @Subscribe
     public void registerL10n(RegisterL10nEvent event) {
         event.l10n.registerOne((lang) -> new Link("bbsmocap", "strings/" + lang + ".json"));
+        event.l10n.registerOne((lang) -> new Link("bbsmocap", "strings/devices/" + lang + ".json"));
     }
 
     @Subscribe

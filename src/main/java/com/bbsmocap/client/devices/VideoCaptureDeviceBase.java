@@ -9,6 +9,7 @@ import com.bbsmocap.common.BBSMocapAddon;
 import com.bbsmocap.common.data.MocapPose;
 import com.bbsmocap.common.devices.DeviceConfig;
 import com.bbsmocap.common.devices.MocapDevice;
+import mchorse.bbs_mod.l10n.L10n;
 import org.opencv.core.Core;
 import org.opencv.core.Mat;
 import org.opencv.core.Scalar;
@@ -28,6 +29,13 @@ public abstract class VideoCaptureDeviceBase extends MocapDevice {
     protected volatile Thread workerThread;
     protected volatile PoseEstimator estimator;
     private final Object estimatorLock = new Object();
+    private final Object lifecycleLock = new Object();
+    /** Last started worker, kept after disconnect() until it has released the camera and the models. */
+    private volatile Thread lastWorker;
+    private volatile LocalizedError localizedError;
+
+    /** Resolved when displayed: L10n is not meant to be used from the capture threads. */
+    private record LocalizedError(String key, Object[] args) {}
     protected volatile boolean reloadRequested;
     protected volatile boolean pendingNeutralZero;
     protected volatile boolean neutralCalibrated;
@@ -57,6 +65,99 @@ public abstract class VideoCaptureDeviceBase extends MocapDevice {
         this.config.set("mirror_horizontal", false);
     }
 
+    /**
+     * Starts the capture thread. Only one can own the device: a new worker first waits for the
+     * previous one to end, so disconnect() never has to block the render thread.
+     */
+    protected final boolean startWorker(String name, Runnable loop) {
+        synchronized (this.lifecycleLock) {
+            if (this.isConnected() || this.status == DeviceStatus.CONNECTING) {
+                return true;
+            }
+            Thread previous = this.lastWorker;
+            Thread worker = new Thread(() -> this.runWorker(previous, loop), name);
+            worker.setDaemon(true);
+            this.errorMessage = null;
+            this.localizedError = null;
+            this.running = true;
+            this.workerThread = worker;
+            this.lastWorker = worker;
+            this.status = DeviceStatus.CONNECTING;
+            worker.start();
+            return true;
+        }
+    }
+
+    private void runWorker(Thread previous, Runnable loop) {
+        try {
+            if (previous != null) {
+                previous.join();
+            }
+            if (!OpenCVNativeLoader.load()) {
+                this.failWith("opencv");
+            } else if (this.isCurrentWorker()) {
+                loop.run();
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (Exception | LinkageError e) {
+            e.printStackTrace();
+            this.fail(e.getMessage() != null ? e.getMessage() : e.toString());
+        } finally {
+            this.closeEstimator();
+            synchronized (this.lifecycleLock) {
+                if (this.isCurrentWorker()) {
+                    this.running = false;
+                    this.status = DeviceStatus.ERROR;
+                }
+            }
+        }
+    }
+
+    /** False as soon as the calling worker was disconnected or replaced: it must then stop. */
+    protected final boolean isCurrentWorker() {
+        return this.running && this.workerThread == Thread.currentThread();
+    }
+
+    /** Switches to STREAMING unless the device was disconnected while loading. */
+    protected final boolean beginStreaming() {
+        synchronized (this.lifecycleLock) {
+            if (!this.isCurrentWorker()) {
+                return false;
+            }
+            this.status = DeviceStatus.STREAMING;
+            return true;
+        }
+    }
+
+    /** Signals the worker to stop and returns immediately; the worker releases its own resources. */
+    protected final void stopWorker() {
+        synchronized (this.lifecycleLock) {
+            this.running = false;
+            this.workerThread = null;
+            this.status = DeviceStatus.DISCONNECTED;
+            this.lastPose = null;
+        }
+        this.resetNeutralCalibration();
+    }
+
+    /** True while a worker, even a disconnected one, may still hold the camera. */
+    public final boolean isWorkerAlive() {
+        Thread worker = this.lastWorker;
+        return worker != null && worker.isAlive();
+    }
+
+    public final void awaitWorkerEnd(long timeoutMs) {
+        Thread worker = this.lastWorker;
+        if (worker != null && worker != Thread.currentThread()) {
+            try {
+                worker.join(Math.max(1L, timeoutMs));
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
     @Override
     public DeviceConfig getConfig() {
         return this.config;
@@ -83,7 +184,7 @@ public abstract class VideoCaptureDeviceBase extends MocapDevice {
         this.calibration.beginCapture();
 
         long deadline = System.currentTimeMillis() + 8000L;
-        while (this.running && !this.calibration.isCaptured() && System.currentTimeMillis() < deadline) {
+        while (this.running && this.calibration.isCapturing() && System.currentTimeMillis() < deadline) {
             this.environmentCaptureProgress = this.calibration.getProgress();
             try {
                 Thread.sleep(40L);
@@ -95,6 +196,9 @@ public abstract class VideoCaptureDeviceBase extends MocapDevice {
 
         this.environmentCapturing = false;
         this.environmentCaptured = this.calibration.isCaptured();
+        if (!this.environmentCaptured) {
+            this.calibration.reset();
+        }
         this.environmentCaptureProgress = this.environmentCaptured ? 1.0f : 0.0f;
         return this.environmentCaptured;
     }
@@ -152,7 +256,6 @@ public abstract class VideoCaptureDeviceBase extends MocapDevice {
 
     protected boolean initModels() {
         try {
-            OpenCVNativeLoader.load();
             PoseEstimator created = null;
             String pref = BBSMocapAddon.getAiEngine();
 
@@ -203,9 +306,10 @@ public abstract class VideoCaptureDeviceBase extends MocapDevice {
             }
             this.setActiveAiEngineName(created.getEngineDisplayName());
             return true;
-        } catch (Exception e) {
+        } catch (Exception | LinkageError e) {
             this.downloadingModel = false;
-            this.fail("Model init error: " + e.getMessage());
+            e.printStackTrace();
+            this.failWith("model", e.getMessage());
             return false;
         }
     }
@@ -255,11 +359,26 @@ public abstract class VideoCaptureDeviceBase extends MocapDevice {
         }
     }
 
+    /** Depth must follow the mirrored color image, otherwise each joint reads the opposite side. */
+    static short[] mirrorDepth(short[] depth, int width, int height) {
+        short[] out = new short[depth.length];
+        for (int y = 0; y < height; y++) {
+            for (int x = 0; x < width; x++) {
+                out[y * width + x] = depth[y * width + (width - 1 - x)];
+            }
+        }
+        return out;
+    }
+
     protected Mat prepareWorkingFrame(Mat rawBgr) {
+        return this.prepareWorkingFrame(rawBgr, this.config.getBoolean("mirror_horizontal", false));
+    }
+
+    protected Mat prepareWorkingFrame(Mat rawBgr, boolean mirrored) {
         Mat working = rawBgr;
         boolean ownWorking = false;
 
-        if (this.config.getBoolean("mirror_horizontal", false)) {
+        if (mirrored) {
             Mat flipped = new Mat();
             Core.flip(working, flipped, 1);
             working = flipped;
@@ -347,7 +466,7 @@ public abstract class VideoCaptureDeviceBase extends MocapDevice {
             }
         }
 
-        if (pose != null) {
+        if (pose != null && this.running && this.isStreaming()) {
             this.processingTime = stats[1];
             if (detected) {
                 this.consecutiveMissedDetections = 0;
@@ -459,8 +578,44 @@ public abstract class VideoCaptureDeviceBase extends MocapDevice {
     }
 
     protected void fail(String message) {
+        synchronized (this.lifecycleLock) {
+            // A disconnected worker must not overwrite DISCONNECTED or the worker that replaced it
+            if (this.ownsDevice()) {
+                this.rejectConnection(message);
+            }
+        }
+    }
+
+    /** Same as fail() with a translated message: strings/devices/, key bbsmocap.device_error.(name). */
+    protected final void failWith(String name, Object... args) {
+        synchronized (this.lifecycleLock) {
+            if (this.ownsDevice()) {
+                this.rejectConnectionWith(name, args);
+            }
+        }
+    }
+
+    protected final void rejectConnectionWith(String name, Object... args) {
+        this.rejectConnection(null);
+        this.localizedError = new LocalizedError("bbsmocap.device_error." + name, args);
+    }
+
+    @Override
+    public String getErrorMessage() {
+        LocalizedError error = this.localizedError;
+        return error != null ? L10n.lang(error.key()).format(error.args()).get() : super.getErrorMessage();
+    }
+
+    /** Reports an error found by connect() itself, before any worker is started. */
+    protected final void rejectConnection(String message) {
+        this.localizedError = null;
         this.errorMessage = message;
         this.status = DeviceStatus.ERROR;
         this.running = false;
+    }
+
+    /** Whether the calling thread currently works for this device. */
+    protected boolean ownsDevice() {
+        return this.isCurrentWorker();
     }
 }

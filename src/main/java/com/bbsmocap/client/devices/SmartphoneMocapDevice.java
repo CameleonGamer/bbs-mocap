@@ -110,6 +110,11 @@ public class SmartphoneMocapDevice extends VideoCaptureDeviceBase {
     public void setResolution(String res) {
         this.config.set("resolution", res);
         this.invalidateEnvironmentCapture();
+        this.sendResolution();
+    }
+
+    private void sendResolution() {
+        String res = this.config.getString("resolution", "640x480");
         int w = 640;
         int h = 480;
         if ("1920x1080".equals(res)) {
@@ -135,44 +140,33 @@ public class SmartphoneMocapDevice extends VideoCaptureDeviceBase {
 
     public void setRemoteFps(int fps) {
         this.config.set("capture_fps", fps);
+        this.sendFps(fps);
+    }
+
+    private void sendFps(int fps) {
         this.session.sendCommand("{\"cmd\":\"setFps\",\"fps\":" + fps + "}");
     }
 
     @Override
     public boolean connect() {
-        if (this.isConnected()) {
+        if (this.isConnected() || this.status == DeviceStatus.CONNECTING) {
             return true;
         }
-        OpenCVNativeLoader.load();
-        this.status = DeviceStatus.CONNECTING;
-        this.errorMessage = null;
-        this.running = true;
-
-        this.workerThread = new Thread(this::processingLoop, "bbsmocap-phone-" + this.deviceId);
-        this.workerThread.setDaemon(true);
-        this.workerThread.start();
+        this.incomingJpegs.clear();
+        this.startWorker("bbsmocap-phone-" + this.deviceId, this::processingLoop);
+        // The page starts with its own defaults, and forgets everything when it is reloaded
+        this.sendFps(this.config.getInt("capture_fps", 30));
+        this.sendResolution();
         this.session.sendCommand("{\"cmd\":\"startStream\"}");
         return true;
     }
 
     @Override
     public void disconnect() {
-        this.running = false;
+        this.stopWorker();
         this.session.sendCommand("{\"cmd\":\"stopStream\"}");
-        Thread thread = this.workerThread;
-        if (thread != null) {
-            try {
-                thread.join(2000);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-            }
-        }
-        this.workerThread = null;
         this.incomingJpegs.clear();
-        this.closeEstimator();
         this.invalidateEnvironmentCapture();
-        this.status = DeviceStatus.DISCONNECTED;
-        this.lastPose = null;
     }
 
     private void processingLoop() {
@@ -180,9 +174,11 @@ public class SmartphoneMocapDevice extends VideoCaptureDeviceBase {
             return;
         }
 
-        this.status = DeviceStatus.STREAMING;
+        if (!this.beginStreaming()) {
+            return;
+        }
 
-        while (this.running) {
+        while (this.isCurrentWorker()) {
             try {
                 byte[] jpeg = this.incomingJpegs.poll(100, TimeUnit.MILLISECONDS);
                 if (jpeg == null) {

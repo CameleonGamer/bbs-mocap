@@ -24,8 +24,8 @@ public class EnvironmentCalibration {
 
     private final Object lock = new Object();
 
-    private boolean capturing;
-    private boolean captured;
+    private volatile boolean capturing;
+    private volatile boolean captured;
     private int sampleCount;
     private int width;
     private int height;
@@ -96,6 +96,8 @@ public class EnvironmentCalibration {
 
             if (this.accumulatorRgb == null || this.width != w || this.height != h) {
                 this.releaseMats();
+                // Samples of another size are gone: averaging must restart with them
+                this.sampleCount = 0;
                 this.width = w;
                 this.height = h;
                 this.accumulatorRgb = Mat.zeros(h, w, CvType.CV_32FC3);

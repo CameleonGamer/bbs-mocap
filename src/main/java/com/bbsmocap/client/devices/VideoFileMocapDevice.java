@@ -10,6 +10,7 @@ import org.opencv.core.Mat;
 import org.opencv.videoio.VideoCapture;
 import org.opencv.videoio.Videoio;
 
+import java.io.File;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -24,6 +25,8 @@ public class VideoFileMocapDevice extends VideoCaptureDeviceBase {
     public static final String DEVICE_ID = "video_file_0";
 
     private volatile boolean paused;
+    private volatile boolean ended;
+    private volatile String playingPath = "";
     private volatile boolean restartRequested;
     private volatile boolean reloadVideoRequested;
     private volatile long currentFrameIndex;
@@ -66,8 +69,11 @@ public class VideoFileMocapDevice extends VideoCaptureDeviceBase {
         String clean = path != null ? path.trim() : "";
         if (!clean.equals(this.getVideoPath())) {
             this.config.set("video_path", clean);
-            this.reloadVideoRequested = true;
-            this.resetNeutralCalibration();
+            // Called on every key press in the path field: keep playing until it names another file
+            if (isExistingFile(clean) && !clean.equals(this.playingPath)) {
+                this.reloadVideoRequested = true;
+                this.resetNeutralCalibration();
+            }
         }
     }
 
@@ -85,6 +91,9 @@ public class VideoFileMocapDevice extends VideoCaptureDeviceBase {
 
     public void restart() {
         this.restartRequested = true;
+        if (this.ended) {
+            this.paused = false;
+        }
     }
 
     public boolean isLooping() {
@@ -171,50 +180,32 @@ public class VideoFileMocapDevice extends VideoCaptureDeviceBase {
 
     @Override
     public boolean connect() {
-        if (this.isConnected()) {
+        if (this.isConnected() || this.status == DeviceStatus.CONNECTING) {
             return true;
         }
         String pathStr = this.getVideoPath();
-        if (pathStr.isEmpty() || !Files.exists(Path.of(pathStr))) {
-            this.fail("Select an existing video file (.mp4/.mkv/.mov/.avi)");
+        if (!isExistingFile(pathStr)) {
+            this.rejectConnectionWith("video_missing");
             return false;
         }
 
-        OpenCVNativeLoader.load();
-        this.status = DeviceStatus.CONNECTING;
-        this.errorMessage = null;
         this.environmentCaptured = true;
         this.environmentCapturing = false;
         this.environmentCaptureProgress = 1.0f;
         this.paused = false;
         this.reloadVideoRequested = false;
         this.restartRequested = false;
-        this.running = true;
-
-        this.workerThread = new Thread(this::videoLoop, "bbsmocap-video-file");
-        this.workerThread.setDaemon(true);
-        this.workerThread.start();
-        return true;
+        this.ended = false;
+        this.playingPath = "";
+        return this.startWorker("bbsmocap-video-file", this::videoLoop);
     }
 
     @Override
     public void disconnect() {
-        this.running = false;
-        Thread thread = this.workerThread;
-        if (thread != null) {
-            try {
-                thread.join(2500);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-            }
-        }
-        this.workerThread = null;
-        this.closeEstimator();
+        this.stopWorker();
         this.calibration.reset();
         this.environmentCaptured = false;
         this.paused = false;
-        this.status = DeviceStatus.DISCONNECTED;
-        this.lastPose = null;
     }
 
     private void videoLoop() {
@@ -222,31 +213,42 @@ public class VideoFileMocapDevice extends VideoCaptureDeviceBase {
         try {
             capture = openCurrentVideo();
             if (capture == null || !capture.isOpened()) {
-                this.fail("Cannot open video file: " + this.getVideoPath());
+                this.failUnreadable();
                 return;
             }
             if (!this.initModels()) {
                 return;
             }
 
-            this.status = DeviceStatus.STREAMING;
+            if (!this.beginStreaming()) {
+                return;
+            }
             Mat frame = new Mat();
             Mat heldFrame = new Mat();
+            long nextFrameNs = 0L;
 
-            while (this.running) {
+            while (this.isCurrentWorker()) {
                 if (this.reloadVideoRequested) {
                     this.reloadVideoRequested = false;
                     capture.release();
                     capture = openCurrentVideo();
                     if (capture == null || !capture.isOpened()) {
-                        this.fail("Cannot open video file: " + this.getVideoPath());
+                        this.failUnreadable();
                         break;
                     }
                     heldFrame.release();
+                    if (this.ended) {
+                        this.ended = false;
+                        this.paused = false;
+                    }
+                    nextFrameNs = 0L;
                 }
 
-                if (this.restartRequested) {
+                // Resuming a finished video plays it again from the start
+                if (this.restartRequested || (this.ended && !this.paused)) {
                     this.restartRequested = false;
+                    this.ended = false;
+                    nextFrameNs = 0L;
                     capture.set(Videoio.CAP_PROP_POS_FRAMES, 0.0);
                     this.currentFrameIndex = 0L;
                 }
@@ -255,20 +257,18 @@ public class VideoFileMocapDevice extends VideoCaptureDeviceBase {
                     if (!heldFrame.empty()) {
                         this.processFrame(heldFrame, null, 0, 0);
                     }
+                    nextFrameNs = 0L;
                     Thread.sleep(35L);
                     continue;
                 }
 
-                long frameStartMs = System.currentTimeMillis();
                 if (!capture.read(frame) || frame.empty()) {
-                    if (this.isLooping() && this.totalFrames > 0) {
-                        capture.set(Videoio.CAP_PROP_POS_FRAMES, 0.0);
-                        this.currentFrameIndex = 0L;
-                        if (!capture.read(frame) || frame.empty()) {
-                            Thread.sleep(20L);
-                            continue;
-                        }
+                    // Reopened rather than rewound: some containers have no frame count or cannot seek
+                    if (this.isLooping() && this.currentFrameIndex > 0) {
+                        this.reloadVideoRequested = true;
+                        continue;
                     } else {
+                        this.ended = true;
                         this.paused = true;
                         Thread.sleep(35L);
                         continue;
@@ -279,11 +279,17 @@ public class VideoFileMocapDevice extends VideoCaptureDeviceBase {
                 frame.copyTo(heldFrame);
                 this.processFrame(frame, null, 0, 0);
 
-                double nativeFps = Math.max(10.0, Math.min(60.0, this.videoFps));
-                long targetDelayMs = Math.max(8L, Math.round(1000.0 / (nativeFps * this.getPlaybackSpeed())));
-                long elapsed = System.currentTimeMillis() - frameStartMs;
-                if (elapsed < targetDelayMs) {
-                    Thread.sleep(targetDelayMs - elapsed);
+                // Recordings are timed by the wall clock, so playback must keep the video's real speed:
+                // wait when ahead, skip frames when inference or a high frame rate puts us behind.
+                long now = System.nanoTime();
+                long intervalNs = (long) (1_000_000_000.0 / (this.videoFps * this.getPlaybackSpeed()));
+                nextFrameNs = (nextFrameNs == 0L ? now : nextFrameNs) + intervalNs;
+                while (nextFrameNs + intervalNs < now && this.isCurrentWorker() && capture.grab()) {
+                    nextFrameNs += intervalNs;
+                }
+                long waitMs = (nextFrameNs - System.nanoTime()) / 1_000_000L;
+                if (waitMs > 0L) {
+                    Thread.sleep(waitMs);
                 }
             }
 
@@ -291,25 +297,35 @@ public class VideoFileMocapDevice extends VideoCaptureDeviceBase {
             heldFrame.release();
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-        } catch (Exception e) {
-            e.printStackTrace();
-            this.fail(e.getMessage());
         } finally {
             if (capture != null) {
                 capture.release();
             }
-            if (this.running) {
-                this.running = false;
-                this.status = DeviceStatus.ERROR;
-            }
         }
     }
 
+    /** The bundled OpenCV has no FFmpeg: Windows and macOS decode with the system, Linux only reads MJPEG. */
+    private void failUnreadable() {
+        boolean linux = System.getProperty("os.name", "").toLowerCase().contains("linux");
+        if (linux) {
+            this.failWith("video_open_linux", this.getVideoPath());
+        } else {
+            this.failWith("video_open", this.getVideoPath());
+        }
+    }
+
+    /** java.io.File, unlike Path.of(), accepts any typed text without throwing. */
+    private static boolean isExistingFile(String path) {
+        return !path.isEmpty() && new File(path).isFile();
+    }
+
     private VideoCapture openCurrentVideo() {
-        String path = this.getVideoPath();
-        if (path.isEmpty() || !Files.exists(Path.of(path))) {
+        // The field may hold a half-typed path when the current video loops
+        String path = isExistingFile(this.getVideoPath()) ? this.getVideoPath() : this.playingPath;
+        if (!isExistingFile(path)) {
             return null;
         }
+        this.playingPath = path;
         VideoCapture cap = new VideoCapture(path);
         if (cap.isOpened()) {
             double fps = cap.get(Videoio.CAP_PROP_FPS);

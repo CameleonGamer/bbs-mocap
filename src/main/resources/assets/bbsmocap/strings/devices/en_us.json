@@ -1,0 +1,14 @@
+{
+    "bbsmocap.device_error.opencv": "OpenCV could not be loaded on this computer",
+    "bbsmocap.device_error.model": "The AI model could not be loaded: %s",
+    "bbsmocap.device_error.camera": "Cannot open the camera: %s",
+    "bbsmocap.device_error.video_missing": "Choose an existing video file (.mp4, .mkv, .mov, .avi)",
+    "bbsmocap.device_error.video_open": "Cannot open the video: %s",
+    "bbsmocap.device_error.kinect_power": "Kinect camera offline: check its power supply and USB",
+    "bbsmocap.device_error.kinect_runtime": "Kinect Runtime v1.8 or freenect.dll is required",
+    "bbsmocap.device_error.kinect_driver": "Cannot open the Kinect: check USB and the v1.8 driver",
+    "bbsmocap.device_error.kinect_backend": "Kinect detected, but its driver is unavailable",
+    "bbsmocap.device_error.kinect_bridge": "The Kinect module (bbs_freenect) is missing",
+    "bbsmocap.device_error.kinect_init": "The Kinect could not be started",
+    "bbsmocap.device_error.video_open_linux": "On Linux, only MJPEG .avi videos can be read. Convert it with: ffmpeg -i video.mp4 -c:v mjpeg -q:v 3 video.avi (%s)"
+}

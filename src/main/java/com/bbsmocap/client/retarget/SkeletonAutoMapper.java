@@ -107,6 +107,14 @@ public final class SkeletonAutoMapper {
         } else {
             rig.autoMapped = true;
             autoAssignBones(targetBones, parentMap, isMobForm, rig);
+
+            // Without this, world root motion moves the actor twice (replay position + pose)
+            MocapJointConfig pelvis = userConfig != null ? userConfig.getJoint(MocapJointId.PELVIS) : null;
+            if (pelvis != null && !pelvis.translationEnabled) {
+                for (MocapJointConfig jc : rig.byTargetBone.values()) {
+                    jc.translationEnabled = false;
+                }
+            }
         }
 
         detectOneSegmentLimbs(rig, isMobForm);
@@ -349,8 +357,10 @@ public final class SkeletonAutoMapper {
     }
 
     private static boolean isIgnoredAccessory(String lower) {
+        // "forearm" and "rear" both contain the ignored token "ear"
+        String name = lower.replace("forearm", "").replace("rear", "");
         for (String bad : IGNORED_BONE_TOKENS) {
-            if (lower.contains(bad)) {
+            if (name.contains(bad)) {
                 return true;
             }
         }
@@ -368,9 +378,11 @@ public final class SkeletonAutoMapper {
     }
 
     private static String normalizeName(String raw) {
-        // Insert separators before CamelCase capitals, then strip non-alnum
-        String spaced = raw.replaceAll("([a-z0-9])([A-Z])", "$1_$2").toLowerCase(Locale.ROOT);
-        return spaced.replaceAll("[^a-z0-9]", "");
+        // Drop the armature namespace ("mixamorig:LeftArm"), insert separators before CamelCase
+        // capitals, then strip non-alnum and one-letter side markers ("hand.L", "l_hand")
+        String bare = raw.substring(raw.lastIndexOf(':') + 1).replaceFirst("(?i)^mixamorig\\d*_?", "");
+        String spaced = bare.replaceAll("([a-z0-9])([A-Z])", "$1_$2").toLowerCase(Locale.ROOT);
+        return spaced.replaceAll("(?<![a-z0-9])[lr](?![a-z0-9])", "").replaceAll("[^a-z0-9]", "");
     }
 
     private static String stripSide(String norm) {
@@ -453,7 +465,7 @@ public final class SkeletonAutoMapper {
             case THIGH -> switch (n) {
                 case "leg" -> 95;
                 case "thigh" -> 100;
-                case "upperleg" -> 98;
+                case "upperleg", "upleg" -> 98;
                 case "hindleg" -> 82;
                 case "cuisse" -> 90;
                 default -> (n.contains("thigh") || (n.contains("leg") && !n.contains("low") && !n.contains("front"))) ? 60 : 0;
@@ -466,6 +478,7 @@ public final class SkeletonAutoMapper {
                 case "knee" -> 94;
                 case "lowerleg" -> 92;
                 case "jambe" -> 88;
+                case "leg" -> 50; // Mixamo: "UpLeg" is the thigh, "Leg" the shin
                 default -> (n.contains("shin") || n.contains("calf") || n.contains("knee") || n.contains("lowleg")) ? 65 : 0;
             };
             case FOOT -> (n.equals("foot") || n.equals("feet") || n.equals("ankle") || n.equals("pied")) ? 100 : 0;

@@ -25,10 +25,16 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Enumeration;
 import java.util.List;
+import java.util.Set;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
@@ -41,7 +47,19 @@ public class SmartphoneLanServer {
     private static final String WS_MAGIC = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
     private static final SmartphoneLanServer INSTANCE = new SmartphoneLanServer();
 
+    private static final int MAX_CONNECTIONS = 32;
+    private static final int MAX_LINE_LENGTH = 8192;
+    private static final int MAX_HEADERS = 100;
+    private static final int MAX_LENSES = 16;
+    private static final int READ_TIMEOUT_MS = 20000;
+    private static final long PING_INTERVAL_MS = 5000L;
+
+    private static final String COOKIE = "bbsmocap";
+
+    /** Pairing secret, new at each game start and only shown in the QR code URL. */
+    private final String pairingToken = createToken();
     private final AtomicInteger sessionCounter = new AtomicInteger(1);
+    private final Set<Socket> clients = ConcurrentHashMap.newKeySet();
 
     private volatile boolean running;
     private volatile String lastError = "";
@@ -73,23 +91,28 @@ public class SmartphoneLanServer {
             this.running = true;
             this.qrMatrix = QrCodeGenerator.encode(this.getLanUrl());
 
-            this.acceptThread = new Thread(this::acceptLoop, "bbsmocap-lan-server");
+            ServerSocket server = this.serverSocket;
+            this.acceptThread = new Thread(() -> this.acceptLoop(server), "bbsmocap-lan-server");
             this.acceptThread.setDaemon(true);
             this.acceptThread.start();
         } catch (Exception e) {
             e.printStackTrace();
             this.lastError = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
-            this.running = false;
+            this.stop();
         }
     }
 
     public synchronized void stop() {
         this.running = false;
+        this.qrMatrix = null;
         if (this.serverSocket != null) {
             try {
                 this.serverSocket.close();
             } catch (IOException ignored) {}
             this.serverSocket = null;
+        }
+        for (Socket client : this.clients) {
+            closeQuietly(client);
         }
     }
 
@@ -101,7 +124,51 @@ public class SmartphoneLanServer {
         return this.lastError;
     }
 
+    private static String createToken() {
+        // No look-alike characters, as the URL may be typed by hand; 12 characters = 59 bits
+        String alphabet = "abcdefghjkmnpqrstuvwxyz23456789";
+        SecureRandom random = new SecureRandom();
+        StringBuilder token = new StringBuilder(12);
+        for (int i = 0; i < 12; i++) {
+            token.append(alphabet.charAt(random.nextInt(alphabet.length())));
+        }
+        return token.toString();
+    }
+
+    private boolean isPairingToken(String candidate) {
+        return candidate != null && MessageDigest.isEqual(
+            candidate.getBytes(StandardCharsets.UTF_8), this.pairingToken.getBytes(StandardCharsets.UTF_8)
+        );
+    }
+
+    /** Value of a "name=value" entry in a query string or a Cookie header. */
+    private static String findValue(String entries, String separator, String name) {
+        for (String entry : entries.split(separator)) {
+            String trimmed = entry.trim();
+            if (trimmed.startsWith(name + "=")) {
+                return trimmed.substring(name.length() + 1);
+            }
+        }
+        return null;
+    }
+
+    private static void sendForbidden(Socket socket, OutputStream out, boolean french) throws IOException {
+        byte[] body = (french
+            ? "Scannez le QR code affiché dans BBS Mocap pour connecter ce téléphone."
+            : "Scan the QR code shown in BBS Mocap to connect this phone.").getBytes(StandardCharsets.UTF_8);
+        out.write(("HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: "
+            + body.length + "\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
+        out.write(body);
+        out.flush();
+        socket.close();
+    }
+
+    /** Pairing URL for the QR code: it contains the secret token. */
     public String getLanUrl() {
+        return this.getBaseUrl() + "?t=" + this.pairingToken;
+    }
+
+    private String getBaseUrl() {
         String ip = this.lanAddress != null ? this.lanAddress.getHostAddress() : "127.0.0.1";
         return "https://" + ip + ":" + this.port + "/";
     }
@@ -115,24 +182,51 @@ public class SmartphoneLanServer {
         return this.qrMatrix;
     }
 
-    private void acceptLoop() {
-        while (this.running && this.serverSocket != null) {
+    private void acceptLoop(ServerSocket server) {
+        while (!server.isClosed()) {
             try {
-                Socket raw = this.serverSocket.accept();
-                Thread t = new Thread(() -> this.handleConnection(raw), "bbsmocap-lan-client");
+                Socket raw = server.accept();
+                if (this.clients.size() >= MAX_CONNECTIONS) {
+                    closeQuietly(raw);
+                    continue;
+                }
+                this.clients.add(raw);
+                if (server.isClosed()) {
+                    // stop() may have closed the known clients just before this one was added
+                    closeQuietly(raw);
+                }
+                Thread t = new Thread(() -> {
+                    try {
+                        this.handleConnection(raw);
+                    } finally {
+                        closeQuietly(raw);
+                        this.clients.remove(raw);
+                    }
+                }, "bbsmocap-lan-client");
                 t.setDaemon(true);
                 t.start();
             } catch (IOException e) {
-                if (this.running) {
+                if (!server.isClosed()) {
                     e.printStackTrace();
+                    try {
+                        Thread.sleep(200L);
+                    } catch (InterruptedException interrupted) {
+                        return;
+                    }
                 }
             }
         }
     }
 
+    private static void closeQuietly(Socket socket) {
+        try {
+            socket.close();
+        } catch (IOException ignored) {}
+    }
+
     private void handleConnection(Socket rawSocket) {
         try {
-            rawSocket.setSoTimeout(30000);
+            rawSocket.setSoTimeout(10000);
             BufferedInputStream peekIn = new BufferedInputStream(rawSocket.getInputStream(), 8192);
             peekIn.mark(4);
             int firstByte = peekIn.read();
@@ -151,7 +245,8 @@ public class SmartphoneLanServer {
                 this.serveHttpOrWebSocket(tls, new BufferedInputStream(tls.getInputStream(), 8192), tls.getOutputStream());
             } else {
                 // Plain HTTP request -> redirect immediately to HTTPS so getUserMedia() works
-                String url = this.getLanUrl();
+                // (without the token, which a plain HTTP visitor has not proven to know)
+                String url = this.getBaseUrl();
                 String resp = "HTTP/1.1 302 Found\r\nLocation: " + url + "\r\nConnection: close\r\nContent-Length: 0\r\n\r\n";
                 rawSocket.getOutputStream().write(resp.getBytes(StandardCharsets.US_ASCII));
                 rawSocket.getOutputStream().flush();
@@ -178,22 +273,52 @@ public class SmartphoneLanServer {
         }
 
         String wsKey = null;
+        String host = null;
+        String origin = null;
+        String cookies = "";
+        boolean french = false;
+        int headerCount = 0;
         boolean upgradeWs = false;
         String line;
         while ((line = readLine(in)) != null && !line.isEmpty()) {
+            if (++headerCount > MAX_HEADERS) {
+                throw new IOException("Too many headers");
+            }
             int colon = line.indexOf(':');
             if (colon > 0) {
                 String name = line.substring(0, colon).trim().toLowerCase();
                 String val = line.substring(colon + 1).trim();
                 if ("sec-websocket-key".equals(name)) {
                     wsKey = val;
+                } else if ("host".equals(name)) {
+                    host = val;
+                } else if ("origin".equals(name)) {
+                    origin = val;
+                } else if ("accept-language".equals(name)) {
+                    // Browsers list the preferred language first
+                    french = val.toLowerCase().startsWith("fr");
+                } else if ("cookie".equals(name)) {
+                    cookies = val;
                 } else if ("upgrade".equals(name) && val.toLowerCase().contains("websocket")) {
                     upgradeWs = true;
                 }
             }
         }
 
+        // The cookie set with the page covers a WebSocket opened without the token in its URL
+        int query = path.indexOf('?');
+        if (!this.isPairingToken(query < 0 ? null : findValue(path.substring(query + 1), "&", "t"))
+            && !this.isPairingToken(findValue(cookies, ";", COOKIE))) {
+            sendForbidden(socket, out, french);
+            return;
+        }
+
         if (upgradeWs && wsKey != null && path.startsWith("/ws")) {
+            // Browsers always send Origin: another website must not drive this server
+            if (origin != null && !origin.equalsIgnoreCase("https://" + host)) {
+                sendForbidden(socket, out, french);
+                return;
+            }
             this.handleWebSocket(socket, in, out, wsKey);
             return;
         }
@@ -202,6 +327,8 @@ public class SmartphoneLanServer {
         String headers = "HTTP/1.1 200 OK\r\n"
             + "Content-Type: text/html; charset=utf-8\r\n"
             + "Cache-Control: no-store\r\n"
+            + "Referrer-Policy: no-referrer\r\n"
+            + "Set-Cookie: " + COOKIE + "=" + this.pairingToken + "; Secure; HttpOnly; SameSite=Strict; Path=/\r\n"
             + "Content-Length: " + html.length + "\r\n"
             + "Connection: close\r\n\r\n";
         out.write(headers.getBytes(StandardCharsets.US_ASCII));
@@ -228,14 +355,16 @@ public class SmartphoneLanServer {
         ClientSession session = new ClientSession(out);
         SmartphoneMocapDevice device = new SmartphoneMocapDevice(deviceId, "Smartphone (" + remoteIp + ")", session);
 
-        MocapDeviceManager.getInstance().registerDevice(device);
         socket.setTcpNoDelay(true);
-        socket.setSoTimeout(20000);
+        // An idle phone answers our pings, so silence means that it is really gone
+        socket.setSoTimeout(READ_TIMEOUT_MS);
 
         DataInputStream din = new DataInputStream(in);
         java.io.ByteArrayOutputStream fragBuf = new java.io.ByteArrayOutputStream(65536);
         int fragOpcode = -1;
         try {
+            MocapDeviceManager.getInstance().registerDevice(device);
+            session.start(deviceId);
             while (this.running && !socket.isClosed()) {
                 int b0 = din.read();
                 if (b0 < 0) {
@@ -329,10 +458,9 @@ public class SmartphoneLanServer {
             }
         } catch (EOFException ignored) {
         } finally {
+            session.close();
+            closeQuietly(socket);
             MocapDeviceManager.getInstance().unregisterDevice(deviceId);
-            try {
-                socket.close();
-            } catch (IOException ignored) {}
         }
     }
 
@@ -345,11 +473,11 @@ public class SmartphoneLanServer {
             MapType map = parsed.asMap();
             String type = map.getString("type", "");
             if ("hello".equals(type) || "caps".equals(type)) {
-                String label = map.getString("name", "Phone");
-                float zoomMin = map.getFloat("zoomMin", 1.0f);
-                float zoomMax = map.getFloat("zoomMax", 4.0f);
-                float zoom = map.getFloat("zoom", 1.0f);
-                String facing = map.getString("facing", "environment");
+                String label = cleanText(map.getString("name", "Phone"), 48);
+                float zoomMin = cleanZoom(map.getFloat("zoomMin", 1.0f), 0.1f, 1.0f);
+                float zoomMax = cleanZoom(map.getFloat("zoomMax", 4.0f), zoomMin, zoomMin);
+                float zoom = Math.min(zoomMax, cleanZoom(map.getFloat("zoom", 1.0f), zoomMin, zoomMin));
+                String facing = "user".equals(map.getString("facing", "")) ? "user" : "environment";
                 boolean torch = map.getBool("torch", false);
 
                 List<String> lensIds = new ArrayList<>();
@@ -357,10 +485,10 @@ public class SmartphoneLanServer {
                 ListType lenses = map.getList("lenses");
                 if (lenses != null) {
                     for (BaseType item : lenses) {
-                        if (item.isMap()) {
+                        if (item.isMap() && lensIds.size() < MAX_LENSES) {
                             MapType lm = item.asMap();
-                            lensIds.add(lm.getString("id", ""));
-                            lensLabels.add(lm.getString("label", "Lens"));
+                            lensIds.add(cleanText(lm.getString("id", ""), 256));
+                            lensLabels.add(cleanText(lm.getString("label", "Lens"), 48));
                         }
                     }
                 }
@@ -368,6 +496,15 @@ public class SmartphoneLanServer {
             }
         } catch (Exception ignored) {
         }
+    }
+
+    private static String cleanText(String value, int maxLength) {
+        String clean = value.replaceAll("\\p{Cntrl}", "");
+        return clean.length() > maxLength ? clean.substring(0, maxLength) : clean;
+    }
+
+    private static float cleanZoom(float value, float min, float fallback) {
+        return Float.isFinite(value) ? Math.max(min, Math.min(100.0f, value)) : fallback;
     }
 
     private static byte[] loadMobileWebApp() {
@@ -387,6 +524,9 @@ public class SmartphoneLanServer {
                 break;
             }
             if (b != '\r') {
+                if (buf.size() >= MAX_LINE_LENGTH) {
+                    throw new IOException("Header line too long");
+                }
                 buf.write(b);
             }
         }
@@ -425,41 +565,80 @@ public class SmartphoneLanServer {
         return InetAddress.getLoopbackAddress();
     }
 
+    /**
+     * Outgoing side of a phone connection. Commands come from the render thread, so they are only
+     * queued here and written by a dedicated thread: a stalled phone must not freeze the game.
+     */
     public static class ClientSession {
+        private record Frame(int opcode, byte[] payload) {}
+
         private final OutputStream out;
+        private final BlockingQueue<Frame> outgoing = new LinkedBlockingQueue<>(64);
+        private volatile Thread writer;
 
         ClientSession(OutputStream out) {
             this.out = out;
         }
 
-        public synchronized void sendCommand(String json) {
-            try {
-                sendFrame(0x1, json.getBytes(StandardCharsets.UTF_8));
-            } catch (IOException ignored) {}
+        void start(String name) {
+            Thread thread = new Thread(this::writeLoop, "bbsmocap-lan-writer-" + name);
+            thread.setDaemon(true);
+            this.writer = thread;
+            thread.start();
         }
 
-        synchronized void sendPong(byte[] payload) {
+        void close() {
+            Thread thread = this.writer;
+            if (thread != null) {
+                thread.interrupt();
+            }
+        }
+
+        public void sendCommand(String json) {
+            this.outgoing.offer(new Frame(0x1, json.getBytes(StandardCharsets.UTF_8)));
+        }
+
+        void sendPong(byte[] payload) {
+            this.outgoing.offer(new Frame(0xA, payload));
+        }
+
+        private void writeLoop() {
+            long nextPing = System.currentTimeMillis() + PING_INTERVAL_MS;
             try {
-                sendFrame(0xA, payload);
-            } catch (IOException ignored) {}
+                while (true) {
+                    long wait = nextPing - System.currentTimeMillis();
+                    Frame frame = wait > 0L ? this.outgoing.poll(wait, TimeUnit.MILLISECONDS) : null;
+                    if (frame != null) {
+                        this.sendFrame(frame.opcode(), frame.payload());
+                    } else {
+                        this.sendFrame(0x9, new byte[0]);
+                        nextPing = System.currentTimeMillis() + PING_INTERVAL_MS;
+                    }
+                }
+            } catch (InterruptedException | IOException ignored) {
+                // Connection over: the reading thread cleans up
+            }
         }
 
         private void sendFrame(int opcode, byte[] payload) throws IOException {
-            this.out.write(0x80 | opcode);
+            // Assembled first: every write() on a TLS stream is a separate record
+            ByteArrayOutputStream frame = new ByteArrayOutputStream(payload.length + 10);
+            frame.write(0x80 | opcode);
             int len = payload.length;
             if (len < 126) {
-                this.out.write(len);
+                frame.write(len);
             } else if (len < 65536) {
-                this.out.write(126);
-                this.out.write((len >>> 8) & 0xFF);
-                this.out.write(len & 0xFF);
+                frame.write(126);
+                frame.write((len >>> 8) & 0xFF);
+                frame.write(len & 0xFF);
             } else {
-                this.out.write(127);
+                frame.write(127);
                 for (int i = 7; i >= 0; i--) {
-                    this.out.write((len >>> (i * 8)) & 0xFF);
+                    frame.write((len >>> (i * 8)) & 0xFF);
                 }
             }
-            this.out.write(payload);
+            frame.write(payload);
+            this.out.write(frame.toByteArray());
             this.out.flush();
         }
     }

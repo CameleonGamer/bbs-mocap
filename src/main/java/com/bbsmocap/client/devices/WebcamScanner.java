@@ -84,7 +84,6 @@ public class WebcamScanner {
             return;
         }
 
-        OpenCVNativeLoader.load();
         this.running = true;
         this.thread = new Thread(this::loop, "bbsmocap-video-scanner");
         this.thread.setDaemon(true);
@@ -99,11 +98,23 @@ public class WebcamScanner {
     }
 
     public void scanNow() {
-        OpenCVNativeLoader.load();
-        this.scan(true);
+        if (OpenCVNativeLoader.load()) {
+            this.scan(true);
+        }
+    }
+
+    /** Also true just after a disconnect, while the camera is still being released. */
+    static boolean isInUse(MocapDevice device) {
+        return device != null && (device.isConnected()
+            || device.getStatus() == MocapDevice.DeviceStatus.CONNECTING
+            || device instanceof VideoCaptureDeviceBase video && video.isWorkerAlive());
     }
 
     private void loop() {
+        // Loaded here: extracting the natives takes seconds and must not freeze the game start
+        if (!OpenCVNativeLoader.load()) {
+            return;
+        }
         while (this.running) {
             try {
                 this.scan(false);
@@ -127,7 +138,7 @@ public class WebcamScanner {
         for (int i = 0; i < MAX_INDEX; i++) {
             String id = "video_" + i;
             MocapDevice existing = manager.getDevice(id);
-            boolean connected = existing != null && (existing.isConnected() || existing.getStatus() == MocapDevice.DeviceStatus.CONNECTING);
+            boolean connected = isInUse(existing);
             boolean present = connected || isCameraPresent(i);
             connectedArr[i] = connected;
             presentArr[i] = present;
@@ -202,16 +213,7 @@ public class WebcamScanner {
         String os = System.getProperty("os.name", "").toLowerCase();
 
         if (os.contains("linux")) {
-            for (int i = 0; i < MAX_INDEX; i++) {
-                Path p = Path.of("/sys/class/video4linux/video" + i + "/name");
-                if (Files.exists(p)) {
-                    try {
-                        names.add(Files.readString(p, StandardCharsets.UTF_8).trim());
-                    } catch (Exception ignored) {
-                    }
-                }
-            }
-            return names;
+            return readLinuxDeviceNames(Path.of("/sys/class/video4linux"));
         }
 
         if (os.contains("win")) {
@@ -223,6 +225,20 @@ public class WebcamScanner {
             return runPowerShellEncoded(
                 "Get-CimInstance Win32_PnPEntity | Where-Object { ($_.PNPClass -eq 'Camera' -or $_.Service -in @('usbvideo','ksthunk')) -and $_.Status -eq 'OK' } | Select-Object -ExpandProperty Name"
             );
+        }
+        return names;
+    }
+
+    /** Names are looked up by camera index, so a missing /dev/videoN must keep its place in the list. */
+    static List<String> readLinuxDeviceNames(Path sysDir) {
+        List<String> names = new ArrayList<>();
+        for (int i = 0; i < MAX_INDEX; i++) {
+            String name = "Camera " + i;
+            try {
+                name = Files.readString(sysDir.resolve("video" + i).resolve("name"), StandardCharsets.UTF_8).trim();
+            } catch (Exception ignored) {
+            }
+            names.add(name);
         }
         return names;
     }

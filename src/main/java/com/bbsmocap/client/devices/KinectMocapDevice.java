@@ -140,68 +140,32 @@ public class KinectMocapDevice extends VideoCaptureDeviceBase {
 
     @Override
     public boolean connect() {
-        if (this.isConnected()) {
+        if (this.isConnected() || this.status == DeviceStatus.CONNECTING) {
             return true;
         }
         if (!libraryAvailable) {
             String diag = this.usbDiagnostic;
-            this.fail(diag != null && !diag.isEmpty()
+            this.rejectConnectionWith(diag != null && !diag.isEmpty()
                 ? diag
-                : "Kinect native bridge (bbs_freenect) missing");
+                : "kinect_bridge");
             return false;
         }
 
-        OpenCVNativeLoader.load();
-        this.status = DeviceStatus.CONNECTING;
-        this.errorMessage = null;
-        this.running = true;
-
-        this.workerThread = new Thread(this::captureLoop, "bbsmocap-kinect");
-        this.workerThread.setDaemon(true);
-        this.workerThread.start();
-        return true;
+        return this.startWorker("bbsmocap-kinect", this::captureLoop);
     }
 
     @Override
     public void disconnect() {
-        this.running = false;
+        this.stopWorker();
         synchronized (this.inferSlotLock) {
             this.inferSlotLock.notifyAll();
         }
-        Thread thread = this.workerThread;
-        if (thread != null) {
-            try {
-                thread.join(2500);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-            }
-        }
-        Thread ai = this.inferThread;
-        if (ai != null) {
-            try {
-                ai.join(2500);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-            }
-        }
-        synchronized (this.inferSlotLock) {
-            if (this.pendingInferBgr != null) {
-                this.pendingInferBgr.release();
-                this.pendingInferBgr = null;
-            }
-            this.pendingInferDepth = null;
-        }
-        this.workerThread = null;
-        this.inferThread = null;
-        this.closeEstimator();
         this.invalidateEnvironmentCapture();
-        this.status = DeviceStatus.DISCONNECTED;
-        this.lastPose = null;
     }
 
     private void captureLoop() {
         if (!initNative()) {
-            this.fail(this.buildInitFailureMessage());
+            this.failWith(this.buildInitFailureMessage());
             return;
         }
 
@@ -213,7 +177,9 @@ public class KinectMocapDevice extends VideoCaptureDeviceBase {
                 return;
             }
 
-            this.status = DeviceStatus.STREAMING;
+            if (!this.beginStreaming()) {
+                return;
+            }
 
             // Dedicated AI thread processes freshest captured frame immediately without slowing camera grab/preview
             Thread aiThread = new Thread(this::inferenceLoop, "bbsmocap-kinect-ai");
@@ -228,7 +194,7 @@ public class KinectMocapDevice extends VideoCaptureDeviceBase {
             Mat rgbMat = new Mat(KINECT_HEIGHT, KINECT_WIDTH, CvType.CV_8UC3);
             Mat bgrMat = new Mat(KINECT_HEIGHT, KINECT_WIDTH, CvType.CV_8UC3);
 
-            while (this.running) {
+            while (this.isCurrentWorker()) {
                 if (!grabFramesNative(rgbBytes, depthMm)) {
                     try {
                         Thread.sleep(2L);
@@ -245,12 +211,14 @@ public class KinectMocapDevice extends VideoCaptureDeviceBase {
                 this.renderDepthPreview(depthMm, depthPreviewRgba);
                 this.writeSecondaryPreviewRgba(depthPreviewRgba);
 
-                Mat prepared = this.prepareWorkingFrame(bgrMat);
+                boolean mirrored = this.config.getBoolean("mirror_horizontal", false);
+                Mat prepared = this.prepareWorkingFrame(bgrMat, mirrored);
                 boolean ownPrepared = prepared != bgrMat;
                 this.writePrimaryPreviewFromBgr(prepared);
 
                 boolean useDepth = this.config.getBoolean("use_depth_3d", true);
-                short[] depthArg = useDepth ? depthMm : null;
+                short[] depthArg = !useDepth ? null
+                    : mirrored ? mirrorDepth(depthMm, KINECT_WIDTH, KINECT_HEIGHT) : depthMm;
 
                 if (this.calibration.isCapturing() || !this.environmentCaptured) {
                     this.processPreparedFrame(prepared, depthArg, KINECT_WIDTH, KINECT_HEIGHT, true);
@@ -273,27 +241,56 @@ public class KinectMocapDevice extends VideoCaptureDeviceBase {
 
             rgbMat.release();
             bgrMat.release();
-        } catch (Exception e) {
-            e.printStackTrace();
-            this.fail(e.getMessage());
         } finally {
-            synchronized (this.inferSlotLock) {
-                this.inferSlotLock.notifyAll();
-            }
+            this.stopInference();
             shutdownNative();
-            if (this.running) {
-                this.running = false;
-                this.status = DeviceStatus.ERROR;
-            }
         }
     }
 
+    /** Called by the capture worker: the AI thread must be gone before the estimator is closed. */
+    private void stopInference() {
+        Thread ai = this.inferThread;
+        this.inferThread = null;
+        synchronized (this.inferSlotLock) {
+            this.inferSlotLock.notifyAll();
+        }
+        if (ai != null) {
+            boolean interrupted = false;
+            while (ai.isAlive()) {
+                try {
+                    ai.join();
+                } catch (InterruptedException e) {
+                    interrupted = true;
+                }
+            }
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        }
+        synchronized (this.inferSlotLock) {
+            if (this.pendingInferBgr != null) {
+                this.pendingInferBgr.release();
+                this.pendingInferBgr = null;
+            }
+            this.pendingInferDepth = null;
+        }
+    }
+
+    @Override
+    protected boolean ownsDevice() {
+        return super.ownsDevice() || this.isInferring();
+    }
+
+    private boolean isInferring() {
+        return this.running && this.inferThread == Thread.currentThread();
+    }
+
     private void inferenceLoop() {
-        while (this.running) {
+        while (this.isInferring()) {
             Mat frame;
             short[] depth;
             synchronized (this.inferSlotLock) {
-                while (this.running && this.pendingInferBgr == null) {
+                while (this.isInferring() && this.pendingInferBgr == null) {
                     try {
                         this.inferSlotLock.wait(50L);
                     } catch (InterruptedException e) {
@@ -301,7 +298,7 @@ public class KinectMocapDevice extends VideoCaptureDeviceBase {
                         return;
                     }
                 }
-                if (!this.running) {
+                if (!this.isInferring()) {
                     return;
                 }
                 frame = this.pendingInferBgr;
@@ -356,15 +353,15 @@ public class KinectMocapDevice extends VideoCaptureDeviceBase {
             try {
                 int status = getBackendStatusNative();
                 if (status == 2) {
-                    return "Need Kinect v1.8 Runtime or freenect.dll";
+                    return "kinect_runtime";
                 }
                 if (status == 1) {
-                    return "Kinect not opened: check USB / driver";
+                    return "kinect_driver";
                 }
             } catch (UnsatisfiedLinkError ignored) {
             }
         }
-        return "Failed to initialize Kinect Xbox 360";
+        return "kinect_init";
     }
 
     private static void loadNativeLibrary() {

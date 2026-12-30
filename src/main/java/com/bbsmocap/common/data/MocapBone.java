@@ -246,8 +246,9 @@ public class MocapBone {
         bone.confidence = map.getFloat("Confidence", 1.0f);
         bone.lost = map.getBool("Lost", false);
 
-        MapType preview = map.getMap("PreviewPos");
-        if (preview != null) {
+        // MapType.getMap() returns an empty map (never null) for a missing key
+        if (map.has("PreviewPos")) {
+            MapType preview = map.getMap("PreviewPos");
             bone.setPreviewNormalizedPos(preview.getFloat("X", 0.5f), preview.getFloat("Y", 0.5f));
         }
 
