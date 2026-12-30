@@ -64,8 +64,9 @@ public final class SelfSignedCertGenerator {
     }
 
     private static byte[] buildTbsCertificate(KeyPair pair, InetAddress lanAddress) throws IOException {
+        // iOS rejects TLS certificates valid for more than 825 days or without the serverAuth usage
         Date notBefore = new Date(System.currentTimeMillis() - 86_400_000L);
-        Date notAfter = new Date(System.currentTimeMillis() + 3650L * 86_400_000L);
+        Date notAfter = new Date(System.currentTimeMillis() + 820L * 86_400_000L);
 
         byte[] version = derExplicitTag(0, derInteger(BigInteger.valueOf(2))); // v3
         byte[] serial = derInteger(new BigInteger(63, new SecureRandom()).abs().add(BigInteger.ONE));
@@ -80,7 +81,9 @@ public final class SelfSignedCertGenerator {
         byte[] ipBytes = derContextPrimitive(7, lanAddress.getAddress());
         byte[] sanOctet = derOctetString(derSequence(dnsName, ipBytes));
         byte[] sanExt = derSequence(derOid(2, 5, 29, 17), sanOctet);
-        byte[] extensions = derExplicitTag(3, derSequence(sanExt));
+        // Extension: ExtendedKeyUsage (2.5.29.37) = serverAuth
+        byte[] ekuExt = derSequence(derOid(2, 5, 29, 37), derOctetString(derSequence(derOid(1, 3, 6, 1, 5, 5, 7, 3, 1))));
+        byte[] extensions = derExplicitTag(3, derSequence(sanExt, ekuExt));
 
         return derSequence(version, serial, sigAlg, issuer, validity, subject, spki, extensions);
     }
