@@ -1,0 +1,422 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>BBS Mocap Camera</title>
+<style>
+  :root {
+    --bg: #171614;
+    --panel: #211F1C;
+    --border: #38342F;
+    --amber: #F59E0B;
+    --amber-dark: #B45309;
+    --teal: #14B8A6;
+    --red: #DC2626;
+    --text: #F5F2EC;
+    --muted: #B8B2A6;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: system-ui, -apple-system, sans-serif;
+    display: flex;
+    flex-direction: column;
+    height: 100dvh;
+    overflow: hidden;
+  }
+  header {
+    padding: 10px 14px;
+    background: #1C1A17;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 14px;
+  }
+  .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; letter-spacing: 0.3px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--amber); display: inline-block; }
+  #status {
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: #2C2925;
+    border: 1px solid var(--border);
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--muted);
+  }
+  #status.ok { background: rgba(20, 184, 166, 0.16); border-color: var(--teal); color: var(--teal); }
+  #status.err { background: rgba(220, 38, 38, 0.18); border-color: var(--red); color: #FCA5A5; }
+  main {
+    flex: 1;
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    background: #11100F;
+  }
+  video { width: 100%; height: 100%; object-fit: contain; }
+  /* Concept C viewfinder framing guide */
+  .frame-guide {
+    position: absolute;
+    inset: 10% 8%;
+    pointer-events: none;
+  }
+  .corner {
+    position: absolute;
+    width: 24px;
+    height: 24px;
+    border: 2px solid rgba(245, 158, 11, 0.72);
+  }
+  .tl { top: 0; left: 0; border-right: 0; border-bottom: 0; }
+  .tr { top: 0; right: 0; border-left: 0; border-bottom: 0; }
+  .bl { bottom: 0; left: 0; border-right: 0; border-top: 0; }
+  .br { bottom: 0; right: 0; border-left: 0; border-top: 0; }
+  #guideText {
+    position: absolute;
+    bottom: 12px;
+    left: 50%;
+    transform: translateX(-50%);
+    background: rgba(23, 22, 20, 0.78);
+    border: 1px solid var(--border);
+    color: var(--muted);
+    font-size: 11px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    white-space: nowrap;
+  }
+  footer {
+    padding: 10px 12px;
+    background: var(--panel);
+    border-top: 1px solid var(--border);
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    flex-wrap: wrap;
+    justify-content: space-between;
+  }
+  .btn-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  select {
+    background: #2C2925;
+    color: var(--text);
+    border: 1px solid #443F38;
+    padding: 8px 10px;
+    border-radius: 6px;
+    font-size: 13px;
+    font-weight: 600;
+  }
+  button {
+    background: #2C2925;
+    color: var(--text);
+    border: 1px solid #443F38;
+    padding: 9px 13px;
+    border-radius: 6px;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  button.primary { background: var(--amber-dark); border-color: var(--amber); color: #FFF; }
+  button.active { background: rgba(20, 184, 166, 0.2); border-color: var(--teal); color: var(--teal); }
+  #info { font-size: 12px; color: var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <span class="brand"><span class="dot"></span>BBS Mocap LAN</span>
+  <span id="status">...</span>
+</header>
+<main>
+  <video id="vid" autoplay playsinline muted></video>
+  <div class="frame-guide">
+    <div class="corner tl"></div><div class="corner tr"></div>
+    <div class="corner bl"></div><div class="corner br"></div>
+  </div>
+  <div id="guideText"></div>
+</main>
+<footer>
+  <div class="btn-row">
+    <button id="startBtn" class="primary"></button>
+    <button id="flipBtn" style="display:none"></button>
+    <button id="pauseBtn" style="display:none"></button>
+    <select id="resSelect" aria-label="Resolution">
+      <option value="640x480">480p</option>
+      <option value="1280x720" selected>720p (HD)</option>
+      <option value="1920x1080">1080p (Full HD)</option>
+    </select>
+    <select id="qualSelect" aria-label="Quality">
+      <option value="0.68"></option>
+      <option value="0.78" selected></option>
+      <option value="0.90"></option>
+    </select>
+  </div>
+  <span id="info"></span>
+</footer>
+<script>
+const isFr = (navigator.language || '').toLowerCase().startsWith('fr');
+const T = isFr ? {
+  connecting: 'Connexion...',
+  connected: 'Connecté',
+  disconnected: 'Déconnecté',
+  enableCam: 'Activer la caméra',
+  flip: 'Avant / Arrière',
+  pause: 'Pause',
+  resume: 'Reprendre',
+  ready: 'Prêt',
+  camActive: 'Caméra active',
+  paused: 'En pause',
+  guide: 'Gardez tête et pieds visibles dans le cadre',
+  qLow: 'Qualité Eco (68%)',
+  qMed: 'Qualité Fluide (78%)',
+  qHigh: 'Qualité Haute (90%)'
+} : {
+  connecting: 'Connecting...',
+  connected: 'Connected',
+  disconnected: 'Disconnected',
+  enableCam: 'Enable Camera',
+  flip: 'Switch Camera',
+  pause: 'Pause',
+  resume: 'Resume',
+  ready: 'Ready',
+  camActive: 'Camera active',
+  paused: 'Paused',
+  guide: 'Keep head and feet inside the frame',
+  qLow: 'Quality Eco (68%)',
+  qMed: 'Quality Smooth (78%)',
+  qHigh: 'Quality High (90%)'
+};
+
+const video = document.getElementById('vid');
+const statusEl = document.getElementById('status');
+const infoEl = document.getElementById('info');
+const startBtn = document.getElementById('startBtn');
+const flipBtn = document.getElementById('flipBtn');
+const pauseBtn = document.getElementById('pauseBtn');
+const resSelect = document.getElementById('resSelect');
+const qualSelect = document.getElementById('qualSelect');
+const guideText = document.getElementById('guideText');
+
+statusEl.textContent = T.connecting;
+startBtn.textContent = T.enableCam;
+flipBtn.textContent = T.flip;
+pauseBtn.textContent = T.pause;
+qualSelect.options[0].textContent = T.qLow;
+qualSelect.options[1].textContent = T.qMed;
+qualSelect.options[2].textContent = T.qHigh;
+infoEl.textContent = T.ready;
+guideText.textContent = T.guide;
+
+let ws = null;
+let stream = null;
+let track = null;
+let streaming = false;
+let localPaused = false;
+let targetFps = 25;
+let currentWidth = 1280;
+let currentHeight = 720;
+let currentQuality = 0.78;
+let currentFacing = 'environment';
+let currentDeviceId = null;
+let encodingInFlight = false;
+let lastCanvasW = 0;
+let lastCanvasH = 0;
+let sentFpsCount = 0;
+let sentFpsLastMs = performance.now();
+let measuredFps = 0;
+
+const canvas = document.createElement('canvas');
+const ctx = canvas.getContext('2d');
+
+function setStatus(txt, cls) {
+  statusEl.textContent = txt;
+  statusEl.className = cls || '';
+}
+
+function updateInfo() {
+  const state = localPaused ? T.paused : (streaming ? 'ON' : 'IDLE');
+  const rw = video.videoWidth || currentWidth;
+  const rh = video.videoHeight || currentHeight;
+  const fpsPart = streaming && !localPaused ? (' | ' + measuredFps + ' FPS') : '';
+  infoEl.textContent = state + ' | ' + rw + 'x' + rh + ' @ ' + Math.round(currentQuality * 100) + '%' + fpsPart;
+}
+
+async function openCamera() {
+  if (stream) {
+    stream.getTracks().forEach(t => t.stop());
+  }
+  const videoConstraints = currentDeviceId
+    ? { deviceId: { exact: currentDeviceId }, width: { ideal: currentWidth }, height: { ideal: currentHeight } }
+    : { facingMode: { ideal: currentFacing }, width: { ideal: currentWidth }, height: { ideal: currentHeight } };
+
+  stream = await navigator.mediaDevices.getUserMedia({ video: videoConstraints, audio: false });
+  video.srcObject = stream;
+  track = stream.getVideoTracks()[0];
+  await sendCapabilities();
+}
+
+async function sendCapabilities() {
+  if (!ws || ws.readyState !== 1) return;
+  const devices = await navigator.mediaDevices.enumerateDevices();
+  const lenses = devices.filter(d => d.kind === 'videoinput').map((d, i) => ({
+    id: d.deviceId,
+    label: d.label || ('Lens ' + (i + 1))
+  }));
+  const caps = track && track.getCapabilities ? track.getCapabilities() : {};
+  const settings = track && track.getSettings ? track.getSettings() : {};
+  ws.send(JSON.stringify({
+    type: 'caps',
+    name: navigator.platform || 'Phone',
+    facing: settings.facingMode || currentFacing,
+    zoomMin: caps.zoom ? caps.zoom.min : 1.0,
+    zoomMax: caps.zoom ? caps.zoom.max : 1.0,
+    zoom: settings.zoom || 1.0,
+    torch: !!caps.torch,
+    lenses: lenses
+  }));
+}
+
+function connectWs() {
+  const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
+  ws = new WebSocket(proto + location.host + '/ws');
+  ws.binaryType = 'arraybuffer';
+  ws.onopen = async () => {
+    setStatus(T.connected, 'ok');
+    await sendCapabilities();
+  };
+  ws.onclose = () => {
+    setStatus(T.disconnected, 'err');
+    streaming = false;
+    setTimeout(connectWs, 2000);
+  };
+  ws.onmessage = async (ev) => {
+    try {
+      const msg = JSON.parse(ev.data);
+      if (msg.cmd === 'startStream') {
+        streaming = true;
+        if (!stream) await openCamera();
+      } else if (msg.cmd === 'stopStream') {
+        streaming = false;
+      } else if (msg.cmd === 'setZoom' && track) {
+        await track.applyConstraints({ advanced: [{ zoom: msg.value }] }).catch(() => {});
+      } else if (msg.cmd === 'setTorch' && track) {
+        await track.applyConstraints({ advanced: [{ torch: !!msg.enabled }] }).catch(() => {});
+      } else if (msg.cmd === 'setExposure' && track) {
+        await track.applyConstraints({ advanced: [{ exposureCompensation: msg.value }] }).catch(() => {});
+      } else if (msg.cmd === 'setFacing') {
+        currentDeviceId = null;
+        currentFacing = msg.facing || 'environment';
+        await openCamera();
+      } else if (msg.cmd === 'setLens') {
+        currentDeviceId = msg.deviceId || null;
+        await openCamera();
+      } else if (msg.cmd === 'setResolution') {
+        currentWidth = msg.width || 640;
+        currentHeight = msg.height || 480;
+        await openCamera();
+      } else if (msg.cmd === 'setFps') {
+        targetFps = Math.max(5, Math.min(60, msg.fps || 25));
+      }
+      updateInfo();
+    } catch (_) {}
+  };
+}
+
+let lastSent = 0;
+function pumpFrame(now) {
+  requestAnimationFrame(pumpFrame);
+  if (localPaused || !streaming || !ws || ws.readyState !== 1 || !video.videoWidth || video.readyState < 2) return;
+  if (encodingInFlight) return;
+  // Tight backpressure prevents multi-frame Wi-Fi queueing & stutter
+  if (ws.bufferedAmount > 256 * 1024) return;
+  const interval = 1000 / targetFps;
+  if (now - lastSent < interval) return;
+  lastSent = now;
+
+  // Only reallocate canvas backing store when dimensions actually change
+  if (lastCanvasW !== video.videoWidth || lastCanvasH !== video.videoHeight) {
+    lastCanvasW = video.videoWidth;
+    lastCanvasH = video.videoHeight;
+    canvas.width = lastCanvasW;
+    canvas.height = lastCanvasH;
+  }
+
+  encodingInFlight = true;
+  ctx.drawImage(video, 0, 0, lastCanvasW, lastCanvasH);
+  canvas.toBlob(blob => {
+    if (!blob || !ws || ws.readyState !== 1) {
+      encodingInFlight = false;
+      return;
+    }
+    blob.arrayBuffer().then(buf => {
+      if (ws && ws.readyState === 1 && ws.bufferedAmount < 512 * 1024) {
+        ws.send(buf);
+        sentFpsCount++;
+      }
+    }).catch(() => {}).finally(() => {
+      encodingInFlight = false;
+      const t = performance.now();
+      if (t - sentFpsLastMs >= 1000) {
+        measuredFps = Math.round((sentFpsCount * 1000) / (t - sentFpsLastMs));
+        sentFpsCount = 0;
+        sentFpsLastMs = t;
+        updateInfo();
+      }
+    });
+  }, 'image/jpeg', currentQuality);
+}
+
+startBtn.onclick = async () => {
+  try {
+    await openCamera();
+    startBtn.style.display = 'none';
+    flipBtn.style.display = '';
+    pauseBtn.style.display = '';
+    infoEl.textContent = T.camActive;
+  } catch (e) {
+    setStatus(e.message || 'Camera Error', 'err');
+  }
+};
+
+flipBtn.onclick = async () => {
+  try {
+    currentDeviceId = null;
+    currentFacing = currentFacing === 'environment' ? 'user' : 'environment';
+    await openCamera();
+  } catch (e) {
+    setStatus(e.message || 'Switch Error', 'err');
+  }
+};
+
+pauseBtn.onclick = () => {
+  localPaused = !localPaused;
+  pauseBtn.textContent = localPaused ? T.resume : T.pause;
+  pauseBtn.classList.toggle('active', localPaused);
+  updateInfo();
+};
+
+resSelect.onchange = async () => {
+  const parts = resSelect.value.split('x');
+  currentWidth = parseInt(parts[0], 10) || 1280;
+  currentHeight = parseInt(parts[1], 10) || 720;
+  if (stream) {
+    try {
+      await openCamera();
+    } catch (e) {
+      setStatus(e.message || 'Resolution Error', 'err');
+    }
+  }
+  updateInfo();
+};
+
+qualSelect.onchange = () => {
+  currentQuality = parseFloat(qualSelect.value) || 0.78;
+  updateInfo();
+};
+
+connectWs();
+requestAnimationFrame(pumpFrame);
+</script>
+</body>
+</html>

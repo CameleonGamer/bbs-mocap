@@ -1,5 +1,5 @@
 plugins {
-    id 'fabric-loom' version '1.17.13'
+    id 'fabric-loom' version '1.19.7'
     id 'maven-publish'
 }
 
@@ -26,25 +26,41 @@ def javacppPlatforms = [
     'macosx-arm64'
 ]
 
+// Optional property to build a smaller single-platform jar: -PtargetPlatform=windows-x86_64
+def activePlatforms = project.hasProperty('targetPlatform')
+    ? [project.property('targetPlatform').toString()]
+    : javacppPlatforms
+
 dependencies {
     minecraft "com.mojang:minecraft:${project.minecraft_version}"
     mappings "net.fabricmc:yarn:${project.yarn_mappings}:v2"
     modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
     modImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_version}"
 
-    // BBS CML Edition (local jar)
-    modImplementation files("libs/bbs-cml-edition-2.0-beta-1-1.21.4.jar")
+    // BBS CML Edition 3.0 (API v2)
+    modImplementation files("libs/bbs-cml-3.0-rc-1.21.4.jar")
 
-    // OpenCV (JavaCV) for webcam capture
+    // OpenCV (JavaCV) + JavaCPP bundled via Fabric Jar-in-Jar for standalone release JARs
+    implementation "org.bytedeco:javacpp:1.5.11"
+    include "org.bytedeco:javacpp:1.5.11"
+
     implementation "org.bytedeco:opencv:4.10.0-1.5.11"
+    include "org.bytedeco:opencv:4.10.0-1.5.11"
+
     implementation "org.bytedeco:openblas:0.3.28-1.5.11"
-    for (platform in javacppPlatforms) {
+    include "org.bytedeco:openblas:0.3.28-1.5.11"
+
+    for (platform in activePlatforms) {
         implementation "org.bytedeco:opencv:4.10.0-1.5.11:${platform}"
+        include "org.bytedeco:opencv:4.10.0-1.5.11:${platform}"
+
         implementation "org.bytedeco:openblas:0.3.28-1.5.11:${platform}"
+        include "org.bytedeco:openblas:0.3.28-1.5.11:${platform}"
     }
 
-    // ONNX Runtime for YOLOv8n-pose inference (OpenCV DNN cannot load YOLOv8 ONNX)
+    // ONNX Runtime for BlazePose 3D inference
     implementation "com.microsoft.onnxruntime:onnxruntime:1.20.0"
+    include "com.microsoft.onnxruntime:onnxruntime:1.20.0"
 }
 
 processResources {

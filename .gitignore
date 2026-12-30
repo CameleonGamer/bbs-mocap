@@ -38,3 +38,9 @@ desktop.ini
 *.log
 hs_err_pid*.log
 crash-reports/
+
+# Runtime config / duplicate local natives
+config/
+
+# Paint.NET working file
+*.pdn

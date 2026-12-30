@@ -2,37 +2,72 @@ package com.bbsmocap.client;
 
 import com.bbsmocap.client.devices.KinectScanner;
 import com.bbsmocap.client.devices.WebcamScanner;
+import com.bbsmocap.client.network.SmartphoneLanServer;
+import com.bbsmocap.client.ui.film.MocapFilmIntegration;
 import com.bbsmocap.client.ui.panels.UIActorConfigPanel;
 import com.bbsmocap.client.ui.panels.UIMocapConfigPanel;
 import com.bbsmocap.client.ui.panels.UIMocapSetupPanel;
-import com.bbsmocap.common.actor.MocapActorConfig;
+import com.bbsmocap.common.MocapIcons;
+import com.bbsmocap.common.devices.MocapDevice;
 import com.bbsmocap.common.devices.MocapDeviceManager;
-import mchorse.bbs_mod.addons.BBSClientAddon;
-import mchorse.bbs_mod.events.Subscribe;
-import mchorse.bbs_mod.events.register.RegisterDashboardPanelsEvent;
-import mchorse.bbs_mod.events.register.RegisterL10nEvent;
+import com.bbsmocap.common.recording.MocapRecorder;
+import mchorse.bbs_mod.api.AddonContext;
+import mchorse.bbs_mod.api.BBSAddonMod;
+import mchorse.bbs_mod.api.Subscribe;
+import mchorse.bbs_mod.api.client.events.RegisterDashboardPanelsEvent;
+import mchorse.bbs_mod.api.client.events.RegisterFilmInterfaceEvent;
+import mchorse.bbs_mod.api.client.events.RegisterL10nEvent;
 import mchorse.bbs_mod.l10n.L10n;
 import mchorse.bbs_mod.resources.Link;
 import mchorse.bbs_mod.ui.utils.icons.Icons;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.sound.PositionedSoundInstance;
+import net.minecraft.sound.SoundEvents;
 
 /**
- * BBS Motion Capture Addon - Client Side
+ * BBS Motion Capture Addon - Client Entrypoint (BBS CML 3.0 API v2).
  */
-public class BBSMocapClientAddon extends BBSClientAddon {
+public class BBSMocapClientAddon implements BBSAddonMod {
+
+    private static boolean clientHooksRegistered;
+
+    @Override
+    public int requiredApiVersion() {
+        return 1;
+    }
+
+    @Override
+    public void shutdown(AddonContext context) {
+        try {
+            SmartphoneLanServer.getInstance().stop();
+        } catch (Throwable ignored) {}
+        try {
+            WebcamScanner.getInstance().stop();
+        } catch (Throwable ignored) {}
+        try {
+            KinectScanner.getInstance().stop();
+        } catch (Throwable ignored) {}
+        try {
+            MocapDeviceManager manager = MocapDeviceManager.getInstance();
+            MocapDevice active = manager.getActiveDevice();
+            if (active != null && active.isConnected()) {
+                manager.disconnectDevice(active.getDeviceId());
+            }
+        } catch (Throwable ignored) {}
+    }
 
     @Subscribe
-    @Override
-    protected void registerL10n(RegisterL10nEvent event) {
+    public void registerL10n(RegisterL10nEvent event) {
         event.l10n.registerOne((lang) -> new Link("bbsmocap", "strings/" + lang + ".json"));
     }
 
     @Subscribe
-    @Override
-    protected void registerDashboardPanels(RegisterDashboardPanelsEvent event) {
+    public void registerDashboardPanels(RegisterDashboardPanelsEvent event) {
         event.dashboard.getPanels().registerPanel(
             new UIMocapSetupPanel(event.dashboard),
             L10n.lang("bbsmocap.setup.title"),
-            Icons.CAMERA
+            MocapIcons.MOCAP
         );
 
         event.dashboard.getPanels().registerPanel(
@@ -47,10 +82,42 @@ public class BBSMocapClientAddon extends BBSClientAddon {
             Icons.USER
         );
 
-        MocapDeviceManager manager = MocapDeviceManager.getInstance();
-        new MocapPoseApplier(manager, new MocapActorConfig());
-
+        MocapPoseApplier.getInstance();
+        MocapRecorder.getInstance();
         WebcamScanner.getInstance().start();
         KinectScanner.getInstance().start();
+        com.bbsmocap.client.devices.VideoFileMocapDevice.ensureRegistered();
+        SmartphoneLanServer.getInstance().start();
+
+        if (!clientHooksRegistered) {
+            clientHooksRegistered = true;
+            ClientTickEvents.END_CLIENT_TICK.register((client) -> {
+                MocapDeviceManager manager = MocapDeviceManager.getInstance();
+                manager.pollActiveDevice();
+                tickEnvironmentFeedback(client, manager.getActiveDevice());
+                MocapPoseApplier.getInstance().flushToActiveModel();
+            });
+        }
+    }
+
+    private static void tickEnvironmentFeedback(MinecraftClient client, MocapDevice active) {
+        if (active == null || client == null || client.getSoundManager() == null) {
+            return;
+        }
+        int event = active.pollEnvironmentEvent();
+        if (event == MocapDevice.ENV_EVENT_COUNTDOWN_TICK) {
+            int secs = active.getEnvironmentCountdownSeconds();
+            float pitch = secs <= 3 ? 1.25f : 0.9f;
+            client.getSoundManager().play(PositionedSoundInstance.master(SoundEvents.BLOCK_NOTE_BLOCK_HAT, pitch));
+        } else if (event == MocapDevice.ENV_EVENT_CAPTURE_STARTED) {
+            client.getSoundManager().play(PositionedSoundInstance.master(SoundEvents.BLOCK_NOTE_BLOCK_BELL, 1.0f));
+        } else if (event == MocapDevice.ENV_EVENT_CAPTURE_FINISHED) {
+            client.getSoundManager().play(PositionedSoundInstance.master(SoundEvents.BLOCK_NOTE_BLOCK_PLING, 1.5f));
+        }
+    }
+
+    @Subscribe
+    public void registerFilmInterface(RegisterFilmInterfaceEvent event) {
+        MocapFilmIntegration.onRegisterFilmInterface(event);
     }
 }
