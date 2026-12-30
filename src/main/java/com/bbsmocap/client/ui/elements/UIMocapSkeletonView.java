@@ -249,7 +249,7 @@ public class UIMocapSkeletonView extends UIElement {
             );
         } else {
             this.renderStageMessage(
-                batcher, area, IKey.raw(this.device.getDeviceName()), L10n.lang("bbsmocap.view.disconnected_hint"),
+                batcher, area, MocapUiTheme.deviceName(this.device), L10n.lang("bbsmocap.view.disconnected_hint"),
                 MocapUiTheme.TEXT_PRIMARY, -1.0f
             );
         }
@@ -427,9 +427,10 @@ public class UIMocapSkeletonView extends UIElement {
                 int endX = Math.min(x + w - pad, segX + 8);
                 MocapUiTheme.drawLine(batcher, segX, fy, endX, fy, 1.5f, 0xCC14B8A6);
             }
+            // In the corner: next to the line it would cover the feet
             String floorTag = L10n.lang("bbsmocap.view.floor").format(String.format(Locale.ROOT, "%.1f", pose.getCameraTiltDeg())).get();
             MocapUiTheme.drawStatusPill(
-                batcher, x + pad, Math.round(fy - 16f), floorTag,
+                batcher, x + w - batcher.getFont().getWidth(floorTag) - 22, y + 8, floorTag,
                 MocapUiTheme.ACCENT_TEAL, 0xCC0D2421, MocapUiTheme.ACCENT_TEAL_DIM
             );
         }

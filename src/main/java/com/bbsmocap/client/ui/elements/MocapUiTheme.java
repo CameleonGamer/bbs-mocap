@@ -1,5 +1,7 @@
 package com.bbsmocap.client.ui.elements;
 
+import mchorse.bbs_mod.l10n.L10n;
+import com.bbsmocap.common.devices.MocapDevice;
 import com.bbsmocap.common.MocapIcons;
 import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.systems.RenderSystem;
@@ -587,6 +589,35 @@ public final class MocapUiTheme {
     // -------------------------------------------------------------------------
     // Standalone Desktop DCC Controls (replace native Minecraft BBS skins)
     // -------------------------------------------------------------------------
+
+    /** The test device and the video reader have no hardware name: theirs is translated. */
+    public static boolean hasGenericName(MocapDevice device) {
+        return device.getCategory() == MocapDevice.DeviceCategory.VIRTUAL
+            || device.getCategory() == MocapDevice.DeviceCategory.VIDEO_FILE;
+    }
+
+    public static IKey deviceName(MocapDevice device) {
+        if (!hasGenericName(device)) {
+            return IKey.raw(device.getDeviceName());
+        }
+        return L10n.lang(
+            device.getCategory() == MocapDevice.DeviceCategory.VIRTUAL ? "bbsmocap.config.virtual.header" : "bbsmocap.video.header"
+        );
+    }
+
+    private static MocapDevice trackedDevice;
+    private static long lastSeenMs;
+
+    /** Nobody tracked for more than a second, so that a short loss does not make the text blink. */
+    public static boolean isPersonMissing(MocapDevice device) {
+        long now = System.currentTimeMillis();
+        if (device != trackedDevice || !device.canTransmitMotion()
+            || (device.getLastPose() != null && device.getTrackingQuality() > 0.0f)) {
+            trackedDevice = device;
+            lastSeenMs = now;
+        }
+        return now - lastSeenMs > 1000L;
+    }
 
     public static DesktopButton button(IKey label, Consumer<UIButton> cb) {
         return new DesktopButton(label, cb);

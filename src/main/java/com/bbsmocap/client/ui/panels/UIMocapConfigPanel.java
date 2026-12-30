@@ -455,7 +455,9 @@ public class UIMocapConfigPanel extends UIDashboardPanel {
         String category = L10n.lang("bbsmocap.category." + active.getCategory().name().toLowerCase(Locale.ROOT)).get();
         String state = L10n.lang(connected ? "bbsmocap.setup.connected" : "bbsmocap.setup.disconnected").get();
         this.deviceLabel.set(
-            L10n.lang("bbsmocap.config.device").format(active.getDeviceName(), category, state),
+            MocapUiTheme.hasGenericName(active)
+                ? L10n.lang("bbsmocap.config.device_short").format(MocapUiTheme.deviceName(active), state)
+                : L10n.lang("bbsmocap.config.device").format(active.getDeviceName(), category, state),
             connected ? MocapUiTheme.ACCENT_TEAL : MocapUiTheme.TEXT_SECONDARY
         );
 
