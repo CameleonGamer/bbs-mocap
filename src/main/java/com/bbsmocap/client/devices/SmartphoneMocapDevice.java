@@ -140,39 +140,21 @@ public class SmartphoneMocapDevice extends VideoCaptureDeviceBase {
 
     @Override
     public boolean connect() {
-        if (this.isConnected()) {
+        if (this.isConnected() || this.status == DeviceStatus.CONNECTING) {
             return true;
         }
-        OpenCVNativeLoader.load();
-        this.status = DeviceStatus.CONNECTING;
-        this.errorMessage = null;
-        this.running = true;
-
-        this.workerThread = new Thread(this::processingLoop, "bbsmocap-phone-" + this.deviceId);
-        this.workerThread.setDaemon(true);
-        this.workerThread.start();
+        this.incomingJpegs.clear();
+        this.startWorker("bbsmocap-phone-" + this.deviceId, this::processingLoop);
         this.session.sendCommand("{\"cmd\":\"startStream\"}");
         return true;
     }
 
     @Override
     public void disconnect() {
-        this.running = false;
+        this.stopWorker();
         this.session.sendCommand("{\"cmd\":\"stopStream\"}");
-        Thread thread = this.workerThread;
-        if (thread != null) {
-            try {
-                thread.join(2000);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-            }
-        }
-        this.workerThread = null;
         this.incomingJpegs.clear();
-        this.closeEstimator();
         this.invalidateEnvironmentCapture();
-        this.status = DeviceStatus.DISCONNECTED;
-        this.lastPose = null;
     }
 
     private void processingLoop() {
@@ -180,9 +162,11 @@ public class SmartphoneMocapDevice extends VideoCaptureDeviceBase {
             return;
         }
 
-        this.status = DeviceStatus.STREAMING;
+        if (!this.beginStreaming()) {
+            return;
+        }
 
-        while (this.running) {
+        while (this.isCurrentWorker()) {
             try {
                 byte[] jpeg = this.incomingJpegs.poll(100, TimeUnit.MILLISECONDS);
                 if (jpeg == null) {

@@ -10,26 +10,23 @@ import org.bytedeco.opencv.opencv_java;
  */
 public class OpenCVNativeLoader {
 
-    private static volatile boolean loaded;
+    private static Boolean result;
 
-    public static void load() {
-        if (loaded) {
-            return;
-        }
-
-        synchronized (OpenCVNativeLoader.class) {
-            if (loaded) {
-                return;
-            }
-
+    /**
+     * @return false when OpenCV is unusable on this machine (e.g. a missing system library);
+     *         the outcome is remembered, as a failed native load cannot be retried in the same JVM
+     */
+    public static synchronized boolean load() {
+        if (result == null) {
             try {
                 Loader.load(opencv_java.class);
                 System.out.println("[bbsmocap] OpenCV natives loaded");
-            } catch (Exception e) {
+                result = true;
+            } catch (Exception | LinkageError e) {
                 System.err.println("[bbsmocap] Failed to load OpenCV natives: " + e);
+                result = false;
             }
-
-            loaded = true;
         }
+        return result;
     }
 }

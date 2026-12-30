@@ -40,37 +40,13 @@ public class WebcamMocapDevice extends VideoCaptureDeviceBase {
 
     @Override
     public boolean connect() {
-        if (this.isConnected()) {
-            return true;
-        }
-
-        OpenCVNativeLoader.load();
-        this.status = DeviceStatus.CONNECTING;
-        this.errorMessage = null;
-        this.running = true;
-
-        this.workerThread = new Thread(this::captureLoop, "bbsmocap-video-" + this.index);
-        this.workerThread.setDaemon(true);
-        this.workerThread.start();
-        return true;
+        return this.startWorker("bbsmocap-video-" + this.index, this::captureLoop);
     }
 
     @Override
     public void disconnect() {
-        this.running = false;
-        Thread thread = this.workerThread;
-        if (thread != null) {
-            try {
-                thread.join(2500);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-            }
-        }
-        this.workerThread = null;
-        this.closeEstimator();
+        this.stopWorker();
         this.invalidateEnvironmentCapture();
-        this.status = DeviceStatus.DISCONNECTED;
-        this.lastPose = null;
     }
 
     private void captureLoop() {
@@ -89,10 +65,12 @@ public class WebcamMocapDevice extends VideoCaptureDeviceBase {
                 return;
             }
 
-            this.status = DeviceStatus.STREAMING;
+            if (!this.beginStreaming()) {
+                return;
+            }
             Mat frame = new Mat();
 
-            while (this.running) {
+            while (this.isCurrentWorker()) {
                 if (this.pendingResolutionUpdate) {
                     this.pendingResolutionUpdate = false;
                     this.applyResolution(capture);
@@ -115,16 +93,9 @@ public class WebcamMocapDevice extends VideoCaptureDeviceBase {
                 this.processFrame(frame, null, 0, 0);
             }
             frame.release();
-        } catch (Exception e) {
-            e.printStackTrace();
-            this.fail(e.getMessage());
         } finally {
             if (capture != null) {
                 capture.release();
-            }
-            if (this.running) {
-                this.running = false;
-                this.status = DeviceStatus.ERROR;
             }
         }
     }

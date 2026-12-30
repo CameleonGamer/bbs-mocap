@@ -70,7 +70,7 @@ public class KinectScanner {
 
         MocapDeviceManager manager = MocapDeviceManager.getInstance();
         MocapDevice existing = manager.getDevice("kinect_0");
-        boolean connected = existing != null && (existing.isConnected() || existing.getStatus() == MocapDevice.DeviceStatus.CONNECTING);
+        boolean connected = WebcamScanner.isInUse(existing);
 
         if (present) {
             KinectMocapDevice dev;

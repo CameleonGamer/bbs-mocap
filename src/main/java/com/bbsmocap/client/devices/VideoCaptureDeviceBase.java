@@ -28,6 +28,9 @@ public abstract class VideoCaptureDeviceBase extends MocapDevice {
     protected volatile Thread workerThread;
     protected volatile PoseEstimator estimator;
     private final Object estimatorLock = new Object();
+    private final Object lifecycleLock = new Object();
+    /** Last started worker, kept after disconnect() until it has released the camera and the models. */
+    private volatile Thread lastWorker;
     protected volatile boolean reloadRequested;
     protected volatile boolean pendingNeutralZero;
     protected volatile boolean neutralCalibrated;
@@ -55,6 +58,98 @@ public abstract class VideoCaptureDeviceBase extends MocapDevice {
         this.config.set("contrast", 0.5f);
         this.config.set("saturation", 0.5f);
         this.config.set("mirror_horizontal", false);
+    }
+
+    /**
+     * Starts the capture thread. Only one can own the device: a new worker first waits for the
+     * previous one to end, so disconnect() never has to block the render thread.
+     */
+    protected final boolean startWorker(String name, Runnable loop) {
+        synchronized (this.lifecycleLock) {
+            if (this.isConnected() || this.status == DeviceStatus.CONNECTING) {
+                return true;
+            }
+            Thread previous = this.lastWorker;
+            Thread worker = new Thread(() -> this.runWorker(previous, loop), name);
+            worker.setDaemon(true);
+            this.errorMessage = null;
+            this.running = true;
+            this.workerThread = worker;
+            this.lastWorker = worker;
+            this.status = DeviceStatus.CONNECTING;
+            worker.start();
+            return true;
+        }
+    }
+
+    private void runWorker(Thread previous, Runnable loop) {
+        try {
+            if (previous != null) {
+                previous.join();
+            }
+            if (!OpenCVNativeLoader.load()) {
+                this.fail("OpenCV natives unavailable");
+            } else if (this.isCurrentWorker()) {
+                loop.run();
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (Exception | LinkageError e) {
+            e.printStackTrace();
+            this.fail(e.getMessage() != null ? e.getMessage() : e.toString());
+        } finally {
+            this.closeEstimator();
+            synchronized (this.lifecycleLock) {
+                if (this.isCurrentWorker()) {
+                    this.running = false;
+                    this.status = DeviceStatus.ERROR;
+                }
+            }
+        }
+    }
+
+    /** False as soon as the calling worker was disconnected or replaced: it must then stop. */
+    protected final boolean isCurrentWorker() {
+        return this.running && this.workerThread == Thread.currentThread();
+    }
+
+    /** Switches to STREAMING unless the device was disconnected while loading. */
+    protected final boolean beginStreaming() {
+        synchronized (this.lifecycleLock) {
+            if (!this.isCurrentWorker()) {
+                return false;
+            }
+            this.status = DeviceStatus.STREAMING;
+            return true;
+        }
+    }
+
+    /** Signals the worker to stop and returns immediately; the worker releases its own resources. */
+    protected final void stopWorker() {
+        synchronized (this.lifecycleLock) {
+            this.running = false;
+            this.workerThread = null;
+            this.status = DeviceStatus.DISCONNECTED;
+            this.lastPose = null;
+        }
+        this.resetNeutralCalibration();
+    }
+
+    /** True while a worker, even a disconnected one, may still hold the camera. */
+    public final boolean isWorkerAlive() {
+        Thread worker = this.lastWorker;
+        return worker != null && worker.isAlive();
+    }
+
+    public final void awaitWorkerEnd(long timeoutMs) {
+        Thread worker = this.lastWorker;
+        if (worker != null && worker != Thread.currentThread()) {
+            try {
+                worker.join(Math.max(1L, timeoutMs));
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
     }
 
     @Override
@@ -155,7 +250,6 @@ public abstract class VideoCaptureDeviceBase extends MocapDevice {
 
     protected boolean initModels() {
         try {
-            OpenCVNativeLoader.load();
             PoseEstimator created = null;
             String pref = BBSMocapAddon.getAiEngine();
 
@@ -206,8 +300,9 @@ public abstract class VideoCaptureDeviceBase extends MocapDevice {
             }
             this.setActiveAiEngineName(created.getEngineDisplayName());
             return true;
-        } catch (Exception e) {
+        } catch (Exception | LinkageError e) {
             this.downloadingModel = false;
+            e.printStackTrace();
             this.fail("Model init error: " + e.getMessage());
             return false;
         }
@@ -350,7 +445,7 @@ public abstract class VideoCaptureDeviceBase extends MocapDevice {
             }
         }
 
-        if (pose != null) {
+        if (pose != null && this.running && this.isStreaming()) {
             this.processingTime = stats[1];
             if (detected) {
                 this.consecutiveMissedDetections = 0;
@@ -462,8 +557,23 @@ public abstract class VideoCaptureDeviceBase extends MocapDevice {
     }
 
     protected void fail(String message) {
+        synchronized (this.lifecycleLock) {
+            // A disconnected worker must not overwrite DISCONNECTED or the worker that replaced it
+            if (this.ownsDevice()) {
+                this.rejectConnection(message);
+            }
+        }
+    }
+
+    /** Reports an error found by connect() itself, before any worker is started. */
+    protected final void rejectConnection(String message) {
         this.errorMessage = message;
         this.status = DeviceStatus.ERROR;
         this.running = false;
+    }
+
+    /** Whether the calling thread currently works for this device. */
+    protected boolean ownsDevice() {
+        return this.isCurrentWorker();
     }
 }
