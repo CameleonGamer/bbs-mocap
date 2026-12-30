@@ -1115,6 +1115,9 @@ public final class SkeletonRetargeter {
         double baseWorldX = interpolateDoubleChannel(replay.keyframes.x, safeStart, 0.0);
         double baseWorldY = interpolateDoubleChannel(replay.keyframes.y, safeStart, 0.0);
         double baseWorldZ = interpolateDoubleChannel(replay.keyframes.z, safeStart, 0.0);
+        float baseYaw = (float) interpolateDoubleChannel(
+            replay.keyframes.bodyYaw, safeStart, interpolateDoubleChannel(replay.keyframes.yaw, safeStart, 0.0)
+        );
 
         if (worldRootMotion) {
             if (replaceAll) {
@@ -1173,7 +1176,7 @@ public final class SkeletonRetargeter {
                 Pose bbsPose = keyPoses.get(i);
                 poseChannel.insert(targetTick, bbsPose);
                 if (worldRootMotion) {
-                    insertReplayWorldRoot(form, bbsPose, keySamples.get(i), config, replay, targetTick, baseWorldX, baseWorldY, baseWorldZ);
+                    insertReplayWorldRoot(form, bbsPose, keySamples.get(i), config, replay, targetTick, baseWorldX, baseWorldY, baseWorldZ, baseYaw);
                 }
                 insertedCount++;
             }
@@ -1216,7 +1219,7 @@ public final class SkeletonRetargeter {
                     entry.getValue().insert(targetTick, copy);
                 }
                 if (worldRootMotion) {
-                    insertReplayWorldRoot(form, bbsPose, keySamples.get(i), config, replay, targetTick, baseWorldX, baseWorldY, baseWorldZ);
+                    insertReplayWorldRoot(form, bbsPose, keySamples.get(i), config, replay, targetTick, baseWorldX, baseWorldY, baseWorldZ, baseYaw);
                 }
                 insertedCount++;
             }
@@ -1315,7 +1318,8 @@ public final class SkeletonRetargeter {
         float targetTick,
         double baseX,
         double baseY,
-        double baseZ
+        double baseZ,
+        float baseYaw
     ) {
         MocapBone pelvis = sampled.getBone(MocapJointId.PELVIS);
         if (pelvis == null) {
@@ -1325,14 +1329,23 @@ public final class SkeletonRetargeter {
         float scale = jc != null ? jc.translationScale : 1.0f;
         float sx = (jc == null || jc.translationX) ? (pelvis.getPosition().x * scale * (jc != null && jc.invertTransX ? -1.0f : 1.0f)) : 0.0f;
         float sy = (jc == null || jc.translationY) ? (pelvis.getPosition().y * scale * (jc != null && jc.invertTransY ? -1.0f : 1.0f)) : 0.0f;
-        float sz = (jc == null || jc.translationZ) ? (-pelvis.getPosition().z * scale * (jc != null && jc.invertTransZ ? -1.0f : 1.0f)) : 0.0f;
+        float sz = (jc == null || jc.translationZ) ? (pelvis.getPosition().z * scale * (jc != null && jc.invertTransZ ? -1.0f : 1.0f)) : 0.0f;
 
         // Clamp world root Y so rotating legs or crouching never pushes the model below spawn ground baseY
         sy = clampWorldRootY(form, posedWithoutRootTrans, sy);
 
-        replay.keyframes.x.insert(targetTick, baseX + sx);
-        replay.keyframes.y.insert(targetTick, baseY + sy);
-        replay.keyframes.z.insert(targetTick, baseZ + sz);
+        Vector3f world = rootOffsetToWorld(new Vector3f(sx, sy, sz), baseYaw);
+        replay.keyframes.x.insert(targetTick, baseX + world.x);
+        replay.keyframes.y.insert(targetTick, baseY + world.y);
+        replay.keyframes.z.insert(targetTick, baseZ + world.z);
+    }
+
+    /**
+     * Canonical offset (+X = character left, +Z = forward) to world space for an actor whose
+     * body faces yawDeg. Same transform as BBS entity rendering: rotateY(-bodyYaw).
+     */
+    static Vector3f rootOffsetToWorld(Vector3f offset, float yawDeg) {
+        return offset.rotateY((float) Math.toRadians(-yawDeg));
     }
 
     public static float clampWorldRootY(Form form, Pose posedWithoutRootTrans, float requestedY) {
