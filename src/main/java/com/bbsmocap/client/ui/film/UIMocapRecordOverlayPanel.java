@@ -3,6 +3,7 @@ package com.bbsmocap.client.ui.film;
 import com.bbsmocap.client.MocapPoseApplier;
 import com.bbsmocap.client.retarget.SkeletonRetargeter;
 import com.bbsmocap.client.ui.elements.MocapUiTheme;
+import com.bbsmocap.client.ui.elements.UIMocapConfirmPanel;
 import com.bbsmocap.client.ui.elements.UIMocapSkeletonView;
 import com.bbsmocap.common.actor.MocapActorConfig;
 import com.bbsmocap.common.devices.MocapDevice;
@@ -25,7 +26,6 @@ import mchorse.bbs_mod.ui.framework.elements.buttons.UIButton;
 import mchorse.bbs_mod.ui.framework.elements.buttons.UIToggle;
 import mchorse.bbs_mod.ui.framework.elements.input.UITrackpad;
 import mchorse.bbs_mod.ui.framework.elements.input.text.UITextbox;
-import mchorse.bbs_mod.ui.framework.elements.overlay.UIConfirmOverlayPanel;
 import mchorse.bbs_mod.ui.framework.elements.overlay.UIOverlay;
 import mchorse.bbs_mod.ui.framework.elements.overlay.UIOverlayPanel;
 import mchorse.bbs_mod.ui.framework.elements.utils.UILabel;
@@ -247,6 +247,8 @@ public class UIMocapRecordOverlayPanel extends UIOverlayPanel {
                 this.statusLabel.set(L10n.lang("bbsmocap.setup.connecting"), MocapUiTheme.ACCENT_AMBER);
             } else if (!active.canTransmitMotion()) {
                 this.statusLabel.set(L10n.lang("bbsmocap.setup.envrequired"), MocapUiTheme.ACCENT_AMBER);
+            } else if (MocapUiTheme.isPersonMissing(active)) {
+                this.statusLabel.set(L10n.lang("bbsmocap.setup.no_person"), MocapUiTheme.ACCENT_AMBER);
             } else {
                 this.statusLabel.set(L10n.lang("bbsmocap.record.ready"), MocapUiTheme.ACCENT_TEAL);
             }
@@ -270,7 +272,7 @@ public class UIMocapRecordOverlayPanel extends UIOverlayPanel {
             this.deviceLabel.set(L10n.lang("bbsmocap.record.nodevice"), MocapUiTheme.TEXT_SECONDARY);
         } else {
             this.deviceLabel.set(
-                IKey.raw(active.getDeviceName()),
+                MocapUiTheme.deviceName(active),
                 active.canTransmitMotion() ? MocapUiTheme.ACCENT_TEAL : MocapUiTheme.ACCENT_AMBER
             );
         }
@@ -369,6 +371,11 @@ public class UIMocapRecordOverlayPanel extends UIOverlayPanel {
         this.recorder.stop();
         this.stopFilmSyncIfStarted();
 
+        if (this.recorder.getClip().isEmpty()) {
+            this.showResult(L10n.lang("bbsmocap.record.no_frames"), MocapUiTheme.ACCENT_AMBER);
+            return;
+        }
+
         String rawName = safeFileName(this.fileNameBox.getText());
         if (rawName.isEmpty()) {
             rawName = defaultTakeName();
@@ -385,6 +392,7 @@ public class UIMocapRecordOverlayPanel extends UIOverlayPanel {
         }
         if (this.recorder.save(file)) {
             this.lastSavedFile = file;
+            this.fileNameBox.setText(rawName);
             this.showResult(L10n.lang("bbsmocap.setup.saved").format(takeName(file)), MocapUiTheme.ACCENT_TEAL);
         } else {
             this.showResult(L10n.lang("bbsmocap.setup.savefail"), MocapUiTheme.TEXT_ERROR);
@@ -396,15 +404,13 @@ public class UIMocapRecordOverlayPanel extends UIOverlayPanel {
             return;
         }
         String name = takeName(this.lastSavedFile);
-        UIOverlay.addOverlay(this.getContext(), new UIConfirmOverlayPanel(
+        UIMocapConfirmPanel.open(
+            this.getContext(),
             L10n.lang("bbsmocap.editor.delete_title"),
             L10n.lang("bbsmocap.editor.delete_confirm").format(name),
-            (confirmed) -> {
-                if (confirmed) {
-                    this.deleteLastTake();
-                }
-            }
-        ), 280, 120);
+            L10n.lang("bbsmocap.editor.delete_file"),
+            this::deleteLastTake
+        );
     }
 
     private void deleteLastTake() {

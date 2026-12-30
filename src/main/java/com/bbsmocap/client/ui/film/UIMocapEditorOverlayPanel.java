@@ -3,6 +3,7 @@ package com.bbsmocap.client.ui.film;
 import com.bbsmocap.client.retarget.SkeletonRetargeter;
 import com.bbsmocap.client.ui.elements.MocapUiTheme;
 import com.bbsmocap.client.ui.elements.UIClipTimeline;
+import com.bbsmocap.client.ui.elements.UIMocapConfirmPanel;
 import com.bbsmocap.client.ui.elements.UIMocapSkeletonView;
 import com.bbsmocap.common.actor.MocapActorConfig;
 import com.bbsmocap.common.data.MocapPose;
@@ -22,8 +23,6 @@ import mchorse.bbs_mod.ui.framework.elements.buttons.UIToggle;
 import mchorse.bbs_mod.ui.framework.elements.input.UITrackpad;
 import mchorse.bbs_mod.ui.framework.elements.input.list.UIStringList;
 import mchorse.bbs_mod.ui.framework.elements.input.text.UITextbox;
-import mchorse.bbs_mod.ui.framework.elements.overlay.UIConfirmOverlayPanel;
-import mchorse.bbs_mod.ui.framework.elements.overlay.UIOverlay;
 import mchorse.bbs_mod.ui.framework.elements.overlay.UIOverlayPanel;
 import mchorse.bbs_mod.ui.framework.elements.utils.UILabel;
 import mchorse.bbs_mod.ui.utils.UI;
@@ -327,15 +326,13 @@ public class UIMocapEditorOverlayPanel extends UIOverlayPanel {
             this.statusLabel.set(L10n.lang("bbsmocap.editor.not_saved"), MocapUiTheme.ACCENT_AMBER);
             return;
         }
-        UIOverlay.addOverlay(this.getContext(), new UIConfirmOverlayPanel(
+        UIMocapConfirmPanel.open(
+            this.getContext(),
             L10n.lang("bbsmocap.editor.delete_title"),
             L10n.lang("bbsmocap.editor.delete_confirm").format(this.currentFile.getFileName().toString().replace(".mocap.json", "")),
-            (confirmed) -> {
-                if (confirmed) {
-                    this.deleteCurrentFile();
-                }
-            }
-        ), 280, 120);
+            L10n.lang("bbsmocap.editor.delete_file"),
+            this::deleteCurrentFile
+        );
     }
 
     private void deleteCurrentFile() {
@@ -486,9 +483,26 @@ public class UIMocapEditorOverlayPanel extends UIOverlayPanel {
             name += ".mocap.json";
         }
         Path out = UIMocapRecordOverlayPanel.getRecordingsDir().resolve(name);
+        if (Files.exists(out)) {
+            // The original take cannot be recovered once replaced
+            UIMocapConfirmPanel.open(
+                this.getContext(),
+                L10n.lang("bbsmocap.editor.replace_title"),
+                L10n.lang("bbsmocap.editor.replace_confirm").format(name.replace(".mocap.json", "")),
+                L10n.lang("bbsmocap.editor.replace"),
+                () -> this.writeClip(out)
+            );
+            return;
+        }
+        this.writeClip(out);
+    }
+
+    private void writeClip(Path out) {
         if (this.clip.save(out)) {
             this.currentFile = out;
+            this.saveNameBox.setText(out.getFileName().toString());
             this.refreshFileList();
+            this.fileList.setCurrentScroll(out.getFileName().toString());
             this.statusLabel.set(L10n.lang("bbsmocap.setup.saved").format(out.getFileName().toString()), MocapUiTheme.ACCENT_TEAL);
         } else {
             this.statusLabel.set(L10n.lang("bbsmocap.setup.savefail"), MocapUiTheme.TEXT_ERROR);

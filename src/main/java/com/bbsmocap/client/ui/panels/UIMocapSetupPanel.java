@@ -267,7 +267,7 @@ public class UIMocapSetupPanel extends UIDashboardPanel {
 
         this.deviceDropdown.label = active == null
             ? L10n.lang("bbsmocap.setup.select_device")
-            : IKey.raw(active.getDeviceName());
+            : MocapUiTheme.deviceName(active);
         this.deviceDropdown.setDot(active == null ? 0 : statusColor(active));
         this.connectButton.label = L10n.lang(conn ? "bbsmocap.setup.disconnect" : "bbsmocap.setup.connect");
         this.connectButton.setPrimary(active != null && !conn);
@@ -290,7 +290,7 @@ public class UIMocapSetupPanel extends UIDashboardPanel {
         } else if (active == null) {
             this.statusLabel.set(L10n.lang("bbsmocap.setup.nodevice"), MocapUiTheme.TEXT_SECONDARY);
         } else if (active.getStatus() == MocapDevice.DeviceStatus.ERROR) {
-            this.statusLabel.set(errorText(active), MocapUiTheme.TEXT_ERROR);
+            this.statusLabel.set(L10n.lang("bbsmocap.view.error"), MocapUiTheme.TEXT_ERROR);
         } else if (active.isDownloadingModel()) {
             this.statusLabel.set(
                 L10n.lang("bbsmocap.setup.downloading").format(Math.round(active.getModelDownloadProgress() * 100)),
@@ -298,9 +298,10 @@ public class UIMocapSetupPanel extends UIDashboardPanel {
             );
         } else if (live) {
             boolean ready = active.isEnvironmentCaptured() || !active.requiresEnvironmentCapture();
+            boolean missing = MocapUiTheme.isPersonMissing(active);
             this.statusLabel.set(
-                L10n.lang(ready ? "bbsmocap.setup.streaming" : "bbsmocap.setup.connected_need_env"),
-                ready ? MocapUiTheme.ACCENT_TEAL : MocapUiTheme.ACCENT_AMBER
+                L10n.lang(!ready ? "bbsmocap.setup.connected_need_env" : (missing ? "bbsmocap.setup.no_person" : "bbsmocap.setup.streaming")),
+                ready && !missing ? MocapUiTheme.ACCENT_TEAL : MocapUiTheme.ACCENT_AMBER
             );
         } else if (active.getStatus() == MocapDevice.DeviceStatus.CONNECTING) {
             this.statusLabel.set(L10n.lang("bbsmocap.setup.connecting"), MocapUiTheme.ACCENT_AMBER);
@@ -360,13 +361,6 @@ public class UIMocapSetupPanel extends UIDashboardPanel {
         return device.isConnected() ? MocapUiTheme.ACCENT_TEAL : MocapUiTheme.TEXT_DISABLED;
     }
 
-    private static IKey errorText(MocapDevice device) {
-        String message = device.getErrorMessage();
-        return message == null || message.isBlank()
-            ? L10n.lang("bbsmocap.setup.error_unknown")
-            : L10n.lang("bbsmocap.setup.error").format(message);
-    }
-
     @Override
     public void render(UIContext context) {
         MocapUiTheme.drawPanelBackdrop(context.batcher, this.area);
@@ -391,7 +385,7 @@ public class UIMocapSetupPanel extends UIDashboardPanel {
                 menu.action(Icons.WARNING, L10n.lang("bbsmocap.setup.nodevice"), () -> {});
             } else {
                 for (MocapDevice dev : devices) {
-                    IKey label = IKey.raw(dev.getDeviceName());
+                    IKey label = MocapUiTheme.deviceName(dev);
                     menu.action(
                         dev.getCategory() == MocapDevice.DeviceCategory.VIDEO_FILE ? Icons.FILM : Icons.CAMERA,
                         label,
@@ -532,7 +526,7 @@ public class UIMocapSetupPanel extends UIDashboardPanel {
                 );
             } else if (connectedPhone != null) {
                 this.statusLabel.set(
-                    L10n.lang("bbsmocap.setup.pair_connected").format(connectedPhone.getDeviceName()),
+                    L10n.lang("bbsmocap.setup.pair_connected"),
                     MocapUiTheme.ACCENT_TEAL
                 );
             } else {

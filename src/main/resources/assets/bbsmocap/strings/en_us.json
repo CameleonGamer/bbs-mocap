@@ -9,7 +9,7 @@
     "bbsmocap.setup.pair_copy": "Copy address",
     "bbsmocap.setup.pair_copied": "Copied",
     "bbsmocap.setup.pair_waiting": "Waiting for the phone...",
-    "bbsmocap.setup.pair_connected": "Connected: %s",
+    "bbsmocap.setup.pair_connected": "Phone connected",
     "bbsmocap.setup.swap_cameras": "Swap RGB / Depth",
     "bbsmocap.setup.quick": "Image",
     "bbsmocap.setup.brightness": "Brightness",
@@ -25,7 +25,6 @@
     "bbsmocap.setup.disconnected": "Disconnected",
     "bbsmocap.setup.nodevice": "No capture device selected",
     "bbsmocap.setup.downloading": "Downloading pose models: %s%%",
-    "bbsmocap.setup.error": "Error: %s",
     "bbsmocap.setup.envrequired": "Environment capture required before tracking",
     "bbsmocap.setup.delay": "Delay before recording (s)",
     "bbsmocap.setup.record": "Record",
@@ -203,7 +202,7 @@
     "bbsmocap.calib.zeroed": "Neutral pose set",
     "bbsmocap.calib.not_zeroed": "Neutral pose not set (optional)",
     "bbsmocap.config.ground_lock": "Keep feet on the ground (no sliding)",
-    "bbsmocap.video.header": "Video file (.mp4, .mkv, .mov)",
+    "bbsmocap.video.header": "Video file",
     "bbsmocap.video.browse": "Choose a video...",
     "bbsmocap.video.restart": "Back to start",
     "bbsmocap.actor.scaling_header": "Amount",
@@ -297,5 +296,11 @@
     "bbsmocap.config.bbsmocap.smoothing-comment": "Higher: steadier motion, but slower to react.",
     "bbsmocap.config.bbsmocap.default_fps": "Default FPS",
     "bbsmocap.config.bbsmocap.smartphone_port": "Phone server port",
-    "bbsmocap.config.bbsmocap.smartphone_port-comment": "Change it only if another program already uses this port."
+    "bbsmocap.config.bbsmocap.smartphone_port-comment": "Change it only if another program already uses this port.",
+    "bbsmocap.editor.replace_title": "Replace recording",
+    "bbsmocap.editor.replace_confirm": "%s already exists and its current content will be lost. To keep both, cancel and change the file name.",
+    "bbsmocap.editor.replace": "Replace",
+    "bbsmocap.setup.no_person": "Nobody detected: stand fully in view",
+    "bbsmocap.config.device_short": "%s, %s",
+    "bbsmocap.record.no_frames": "Nothing recorded: no movement was received"
 }
