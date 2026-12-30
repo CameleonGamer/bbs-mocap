@@ -55,6 +55,8 @@ public abstract class VideoCaptureDeviceBase extends MocapDevice {
     private long fpsWindowStartMs;
     private int fpsFrameCount;
     private long lastInferenceNs;
+    private int trackedWidth;
+    private int trackedHeight;
 
     protected VideoCaptureDeviceBase(String deviceId, String deviceName, DeviceCategory category) {
         super(deviceId, deviceName, category);
@@ -456,6 +458,15 @@ public abstract class VideoCaptureDeviceBase extends MocapDevice {
             return;
         }
         this.lastInferenceNs = nowNs;
+
+        // A phone was turned: every reference in pixels belongs to the old format
+        if (working.cols() != this.trackedWidth || working.rows() != this.trackedHeight) {
+            if (this.trackedWidth > 0) {
+                this.resetTracking();
+            }
+            this.trackedWidth = working.cols();
+            this.trackedHeight = working.rows();
+        }
 
         MocapPose pose = null;
         float[] stats = new float[2];

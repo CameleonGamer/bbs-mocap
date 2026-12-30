@@ -59,7 +59,7 @@ class VideoDeviceLifecycleTest {
         volatile CountDownLatch gate = new CountDownLatch(0);
         volatile Throwable failure;
 
-        Device(String path) { this.config.set("video_path", path); this.config.set("loop", false); }
+        Device(String path) { this.config.set("video_path", path); this.config.set("loop", false); this.environmentCaptured = true; }
 
         @Override protected boolean initModels() {
             this.inits.incrementAndGet();
@@ -221,5 +221,19 @@ class VideoDeviceLifecycleTest {
         assertTrue(reset < spy.events.indexOf("frame 80"), "reset before the first new frame: " + spy.events);
         assertFalse(floor.hasVerticalBaseline());
         device.disconnect();
+    }
+
+    /** Téléphone tourné pendant la capture : les positions en pixels de l'ancien format ne valent plus rien. */
+    @Test
+    void aNewFrameSizeStartsWithFreshTracking() throws Exception {
+        Device device = new Device(video);
+        SpyEstimator spy = new SpyEstimator();
+        device.estimator = spy;
+        device.config.set("capture_fps", 60);
+        for (int[] size : new int[][] {{64, 48}, {64, 48}, {48, 64}, {48, 64}}) {
+            Thread.sleep(20); // au-delà de la limite de cadence
+            device.processPreparedFrame(new Mat(size[1], size[0], CvType.CV_8UC3, new Scalar(90, 90, 90)), null, 0, 0, false);
+        }
+        assertEquals(List.of("frame 64", "frame 64", "reset", "frame 48", "frame 48"), spy.events);
     }
 }
