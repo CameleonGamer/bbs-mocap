@@ -244,6 +244,22 @@ public abstract class VideoCaptureDeviceBase extends MocapDevice {
         }
     }
 
+    /**
+     * The next frames show another scene. Call it from the capture thread, between two frames: from
+     * another thread, a last frame of the old scene could still set the new references.
+     */
+    protected void resetTracking() {
+        this.pendingNeutralZero = false;
+        this.neutralCalibrated = false;
+        this.neutralCalibratedAtMs = 0L;
+        synchronized (this.estimatorLock) {
+            if (this.estimator != null) {
+                this.estimator.resetTracking();
+            }
+            this.calibration.getFloorDetector().reset();
+        }
+    }
+
     @Override
     public boolean isNeutralCalibrated() {
         return this.neutralCalibrated;

@@ -1,6 +1,10 @@
 package com.bbsmocap.client.devices;
 
+import com.bbsmocap.client.vision.FloorDetector;
+import com.bbsmocap.client.vision.PoseEstimator;
+import com.bbsmocap.common.data.MocapPose;
 import com.bbsmocap.common.devices.MocapDevice.DeviceStatus;
+import org.joml.Vector3f;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -11,6 +15,8 @@ import org.opencv.core.Size;
 import org.opencv.videoio.VideoWriter;
 
 import java.nio.file.Path;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
@@ -27,10 +33,14 @@ class VideoDeviceLifecycleTest {
     }
 
     private static String write(String name, double fps, int frames) {
+        return write(name, fps, frames, 64);
+    }
+
+    private static String write(String name, double fps, int frames, int width) {
         String path = dir.resolve(name).toString();
-        VideoWriter writer = new VideoWriter(path, VideoWriter.fourcc('M', 'J', 'P', 'G'), fps, new Size(64, 48));
+        VideoWriter writer = new VideoWriter(path, VideoWriter.fourcc('M', 'J', 'P', 'G'), fps, new Size(width, 48));
         assertTrue(writer.isOpened());
-        Mat frame = new Mat(48, 64, CvType.CV_8UC3, new Scalar(90, 90, 90));
+        Mat frame = new Mat(48, width, CvType.CV_8UC3, new Scalar(90, 90, 90));
         for (int i = 0; i < frames; i++) writer.write(frame);
         writer.release();
         return path;
@@ -172,6 +182,44 @@ class VideoDeviceLifecycleTest {
         device.setVideoPath(next);
         await(() -> device.getDurationMs() > 2500, "new video");
         assertTrue(device.isStreaming());
+        device.disconnect();
+    }
+
+    /** Note les images reçues (par largeur) et les remises à zéro. */
+    private static class SpyEstimator implements PoseEstimator {
+        final List<String> events = new CopyOnWriteArrayList<>();
+
+        @Override public boolean estimate(Mat frame, Mat mask, short[] depth, int depthW, int depthH,
+                                          FloorDetector floor, MocapPose out, float[] stats) {
+            this.events.add("frame " + frame.cols());
+            return false;
+        }
+        @Override public void resetTracking() { this.events.add("reset"); }
+        @Override public String getEngineDisplayName() { return "spy"; }
+        @Override public void close() {}
+    }
+
+    @Test
+    void anotherVideoStartsWithFreshTrackingButLoopingDoesNot() throws Exception {
+        Device device = new Device(write("first.avi", 30, 8));
+        SpyEstimator spy = new SpyEstimator();
+        device.estimator = spy;
+        device.setLooping(true);
+        device.connect();
+        await(() -> spy.events.size() > 20, "two loops");
+        assertFalse(spy.events.contains("reset"), "looping must keep the reference");
+
+        FloorDetector floor = device.calibration.getFloorDetector();
+        Vector3f hip = new Vector3f(0, 0.9f, 0);
+        floor.updateAndComputeGroundedPelvisY(hip, new Vector3f(), 0.9f, true, 2, 240, 480);
+        assertTrue(floor.hasVerticalBaseline());
+
+        device.setVideoPath(write("second.avi", 30, 60, 80));
+        await(() -> spy.events.contains("frame 80"), "second video");
+        int reset = spy.events.indexOf("reset");
+        assertTrue(reset > spy.events.lastIndexOf("frame 64"), "reset after the last old frame: " + spy.events);
+        assertTrue(reset < spy.events.indexOf("frame 80"), "reset before the first new frame: " + spy.events);
+        assertFalse(floor.hasVerticalBaseline());
         device.disconnect();
     }
 }

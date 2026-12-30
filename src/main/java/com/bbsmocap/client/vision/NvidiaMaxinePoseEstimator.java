@@ -93,6 +93,12 @@ public class NvidiaMaxinePoseEstimator implements PoseEstimator {
     }
 
     @Override
+    public void resetTracking() {
+        this.solver.reset();
+        this.subjectDepth.reset();
+    }
+
+    @Override
     public boolean isNeutralCalibrated() {
         return this.solver.isNeutralCalibrated();
     }

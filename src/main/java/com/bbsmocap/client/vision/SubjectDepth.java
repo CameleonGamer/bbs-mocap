@@ -11,6 +11,10 @@ final class SubjectDepth {
     private float meters;
     private boolean known;
 
+    void reset() {
+        this.known = false;
+    }
+
     boolean isKnown() {
         return this.known;
     }
