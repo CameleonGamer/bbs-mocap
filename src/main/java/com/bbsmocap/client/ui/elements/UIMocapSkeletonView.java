@@ -320,7 +320,8 @@ public class UIMocapSkeletonView extends UIElement {
             ) + 6;
         }
 
-        String engine = this.device.getActiveAiEngineName();
+        // The test device plays an animation, no engine is running
+        String engine = this.device.getCategory() == MocapDevice.DeviceCategory.VIRTUAL ? null : this.device.getActiveAiEngineName();
         int engineW = engine == null ? 0 : batcher.getFont().getWidth(engine) + 14;
         if (engine != null && !engine.isEmpty() && cursorX + engineW < area.ex() - 64) {
             MocapUiTheme.drawStatusPill(

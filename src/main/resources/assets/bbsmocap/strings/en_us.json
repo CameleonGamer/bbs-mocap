@@ -281,5 +281,21 @@
     "bbsmocap.editor.info": "%s frames, %s s",
     "bbsmocap.editor.play_tip": "Play / Pause",
     "bbsmocap.editor.range": "Start %s   End %s",
-    "bbsmocap.editor.timeline_hint": "Shift+click: start  |  Right-click: end"
+    "bbsmocap.editor.timeline_hint": "Shift+click: start  |  Right-click: end",
+    "bbsmocap.config.bbsmocap.title": "Motion capture",
+    "bbsmocap.config.bbsmocap.enabled": "Enable motion capture",
+    "bbsmocap.config.bbsmocap.show_stats": "Show telemetry",
+    "bbsmocap.config.bbsmocap.show_stats-comment": "Shows capture rate, processing time and tracking quality in Mocap Setup.",
+    "bbsmocap.config.bbsmocap.enable_virtual_device": "Show the test device",
+    "bbsmocap.config.bbsmocap.enable_virtual_device-comment": "Adds a source that plays a ready-made animation, to try the mod without a camera.",
+    "bbsmocap.config.bbsmocap.floor_detection": "Detect the floor",
+    "bbsmocap.config.bbsmocap.floor_detection-comment": "Uses the detected floor to level the pose.",
+    "bbsmocap.config.bbsmocap.ground_lock": "Keep feet on the ground",
+    "bbsmocap.config.bbsmocap.ai_engine": "Tracking engine",
+    "bbsmocap.config.bbsmocap.ai_engine-comment": "Easier to choose from the list in Mocap Config.",
+    "bbsmocap.config.bbsmocap.smoothing": "Smoothing",
+    "bbsmocap.config.bbsmocap.smoothing-comment": "Higher: steadier motion, but slower to react.",
+    "bbsmocap.config.bbsmocap.default_fps": "Default capture rate (FPS)",
+    "bbsmocap.config.bbsmocap.smartphone_port": "Phone server port",
+    "bbsmocap.config.bbsmocap.smartphone_port-comment": "Change it only if another program already uses this port."
 }

@@ -474,7 +474,8 @@ public class UIMocapSetupPanel extends UIDashboardPanel {
             UIQrElement qrElement = new UIQrElement(server.getQrMatrix());
             qrElement.relative(this.content).xy(12, 12).wh(QR, QR);
 
-            UILabel urlLabel = MocapUiTheme.label(IKey.raw(url), MocapUiTheme.ACCENT_AMBER);
+            // Wrapped: with its pairing token the address is longer than the column
+            UIElement urlLabel = MocapUiTheme.hint(IKey.raw(url)).color(MocapUiTheme.ACCENT_AMBER, false);
             this.copyBtn = MocapUiTheme.button(L10n.lang("bbsmocap.setup.pair_copy"), (b) -> {
                 try {
                     MinecraftClient.getInstance().keyboard.setClipboard(url);

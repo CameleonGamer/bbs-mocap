@@ -369,7 +369,7 @@ public class UIMocapRecordOverlayPanel extends UIOverlayPanel {
         this.recorder.stop();
         this.stopFilmSyncIfStarted();
 
-        String rawName = this.fileNameBox.getText().trim();
+        String rawName = safeFileName(this.fileNameBox.getText());
         if (rawName.isEmpty()) {
             rawName = defaultTakeName();
         }
@@ -449,6 +449,9 @@ public class UIMocapRecordOverlayPanel extends UIOverlayPanel {
 
     private void applyCurrentClipToScene() {
         MocapClip clip = this.recorder.getClip();
+        if (this.recorder.isRecording()) {
+            return;
+        }
         if (clip.isEmpty()) {
             this.showResult(L10n.lang("bbsmocap.editor.empty"), MocapUiTheme.ACCENT_AMBER);
             return;
@@ -497,6 +500,11 @@ public class UIMocapRecordOverlayPanel extends UIOverlayPanel {
             }
         }
         return null;
+    }
+
+    /** A typed name as a plain file name: never a path, and valid on Windows, macOS and Linux. */
+    public static String safeFileName(String typed) {
+        return typed.replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", "_").trim().replaceFirst("^\\.+", "");
     }
 
     public static Path getRecordingsDir() {

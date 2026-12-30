@@ -478,7 +478,7 @@ public class UIMocapEditorOverlayPanel extends UIOverlayPanel {
             this.statusLabel.set(L10n.lang("bbsmocap.editor.empty"), MocapUiTheme.ACCENT_AMBER);
             return;
         }
-        String name = this.saveNameBox.getText().trim();
+        String name = UIMocapRecordOverlayPanel.safeFileName(this.saveNameBox.getText());
         if (name.isEmpty()) {
             name = "edited_" + System.currentTimeMillis() + ".mocap.json";
         }
@@ -500,7 +500,7 @@ public class UIMocapEditorOverlayPanel extends UIOverlayPanel {
             this.statusLabel.set(L10n.lang("bbsmocap.editor.empty"), MocapUiTheme.ACCENT_AMBER);
             return;
         }
-        String name = this.saveNameBox.getText().trim();
+        String name = UIMocapRecordOverlayPanel.safeFileName(this.saveNameBox.getText());
         if (name.isEmpty()) {
             name = "export_" + System.currentTimeMillis();
         }

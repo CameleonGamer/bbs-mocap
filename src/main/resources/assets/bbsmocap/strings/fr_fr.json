@@ -281,5 +281,21 @@
     "bbsmocap.editor.info": "%s images, %s s",
     "bbsmocap.editor.play_tip": "Lecture / Pause",
     "bbsmocap.editor.range": "Début %s   Fin %s",
-    "bbsmocap.editor.timeline_hint": "Maj+clic : début  |  Clic droit : fin"
+    "bbsmocap.editor.timeline_hint": "Maj+clic : début  |  Clic droit : fin",
+    "bbsmocap.config.bbsmocap.title": "Capture de mouvement",
+    "bbsmocap.config.bbsmocap.enabled": "Activer la capture de mouvement",
+    "bbsmocap.config.bbsmocap.show_stats": "Afficher la télémétrie",
+    "bbsmocap.config.bbsmocap.show_stats-comment": "Affiche la cadence, le temps de traitement et la qualité du suivi dans Mocap Setup.",
+    "bbsmocap.config.bbsmocap.enable_virtual_device": "Afficher le périphérique de test",
+    "bbsmocap.config.bbsmocap.enable_virtual_device-comment": "Ajoute une source qui joue une animation toute faite, pour essayer le mod sans caméra.",
+    "bbsmocap.config.bbsmocap.floor_detection": "Détecter le sol",
+    "bbsmocap.config.bbsmocap.floor_detection-comment": "Utilise le sol détecté pour redresser la pose.",
+    "bbsmocap.config.bbsmocap.ground_lock": "Garder les pieds au sol",
+    "bbsmocap.config.bbsmocap.ai_engine": "Moteur de suivi",
+    "bbsmocap.config.bbsmocap.ai_engine-comment": "Plus simple à choisir dans la liste de Mocap Config.",
+    "bbsmocap.config.bbsmocap.smoothing": "Lissage",
+    "bbsmocap.config.bbsmocap.smoothing-comment": "Plus haut : mouvement plus stable, mais moins réactif.",
+    "bbsmocap.config.bbsmocap.default_fps": "Fréquence de capture par défaut (FPS)",
+    "bbsmocap.config.bbsmocap.smartphone_port": "Port du serveur smartphone",
+    "bbsmocap.config.bbsmocap.smartphone_port-comment": "À changer seulement si un autre programme utilise déjà ce port."
 }
