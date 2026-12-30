@@ -2,6 +2,7 @@ package com.bbsmocap.client.devices;
 
 import net.fabricmc.loader.api.FabricLoader;
 
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
@@ -93,7 +94,8 @@ public class ModelDownloader {
         return ensureModelsDownloaded("full", listener);
     }
 
-    public static boolean ensureModelsDownloaded(String tier, ProgressListener listener) throws Exception {
+    /** Synchronized: two devices connecting at once must not write the same temporary file. */
+    public static synchronized boolean ensureModelsDownloaded(String tier, ProgressListener listener) throws Exception {
         String normTier = normalizePoseTier(tier);
         Path posePath = getPoseModelPath(normTier);
         if (Files.exists(getDetectorModelPath()) && Files.exists(posePath)) {
@@ -146,6 +148,12 @@ public class ModelDownloader {
                     listener.onProgress(Math.min(1.0f, (float) downloaded / (float) total));
                 }
             }
+            if (total > 0L && downloaded != total) {
+                throw new IOException("Truncated model download (" + downloaded + "/" + total + "): " + urlString);
+            }
+        } catch (Exception e) {
+            Files.deleteIfExists(tmp);
+            throw e;
         } finally {
             connection.disconnect();
         }
@@ -174,7 +182,11 @@ public class ModelDownloader {
                 if (location == null) {
                     throw new Exception("Redirect without Location header for " + current);
                 }
-                current = URI.create(current).resolve(location).toString();
+                String next = URI.create(current).resolve(location).toString();
+                if (current.startsWith("https:") && !next.startsWith("https:")) {
+                    throw new IOException("Refusing insecure model redirect to " + next);
+                }
+                current = next;
                 continue;
             }
             if (code != HttpURLConnection.HTTP_OK) {
