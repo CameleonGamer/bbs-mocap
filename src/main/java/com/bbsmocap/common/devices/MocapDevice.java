@@ -188,6 +188,7 @@ public abstract class MocapDevice {
                 this.envCountdownActive = false;
                 this.lastCountdownSec = -1;
                 this.launchEnvironmentCaptureAsync();
+                this.pendingEnvEvent = ENV_EVENT_NONE;
                 return ENV_EVENT_CAPTURE_STARTED;
             }
             int secs = (int) Math.ceil(rem / 1000.0);
@@ -214,9 +215,11 @@ public abstract class MocapDevice {
             return;
         }
         this.envThreadRunning = true;
+        // Cleared here rather than in the thread: a stale "true" would be polled as a finished capture
+        this.environmentCaptured = false;
         this.prevEnvCapturedState = false;
         this.pendingEnvEvent = ENV_EVENT_CAPTURE_STARTED;
-        new Thread(() -> {
+        Thread thread = new Thread(() -> {
             try {
                 boolean ok = this.calibrateEnvironment();
                 if (ok) {
@@ -225,7 +228,9 @@ public abstract class MocapDevice {
             } finally {
                 this.envThreadRunning = false;
             }
-        }, "bbsmocap-env-capture").start();
+        }, "bbsmocap-env-capture");
+        thread.setDaemon(true);
+        thread.start();
     }
 
     public void invalidateEnvironmentCapture() {

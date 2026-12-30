@@ -83,7 +83,7 @@ public abstract class VideoCaptureDeviceBase extends MocapDevice {
         this.calibration.beginCapture();
 
         long deadline = System.currentTimeMillis() + 8000L;
-        while (this.running && !this.calibration.isCaptured() && System.currentTimeMillis() < deadline) {
+        while (this.running && this.calibration.isCapturing() && System.currentTimeMillis() < deadline) {
             this.environmentCaptureProgress = this.calibration.getProgress();
             try {
                 Thread.sleep(40L);
@@ -95,6 +95,9 @@ public abstract class VideoCaptureDeviceBase extends MocapDevice {
 
         this.environmentCapturing = false;
         this.environmentCaptured = this.calibration.isCaptured();
+        if (!this.environmentCaptured) {
+            this.calibration.reset();
+        }
         this.environmentCaptureProgress = this.environmentCaptured ? 1.0f : 0.0f;
         return this.environmentCaptured;
     }
