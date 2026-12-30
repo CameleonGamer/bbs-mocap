@@ -87,7 +87,7 @@ public final class BvhExporter {
             long timeMs = frameCount == 1
                 ? 0L
                 : Math.min(durationMs, Math.round((f * 1000.0) / fps));
-            MocapPose pose = clip.sampleAt(timeMs);
+            MocapPose pose = clip.sampleFromStart(timeMs);
 
             for (int j = 0; j < order.size(); j++) {
                 String jointName = order.get(j);

@@ -1140,7 +1140,7 @@ public final class SkeletonRetargeter {
 
         for (int tickOffset : sampleOffsets) {
             long timeMs = Math.min(durationMs, Math.round((tickOffset / BBS_TICKS_PER_SECOND) * 1000.0));
-            MocapPose sampled = clip.sampleAt(timeMs);
+            MocapPose sampled = clip.sampleFromStart(timeMs);
             if (sampled == null) {
                 continue;
             }
