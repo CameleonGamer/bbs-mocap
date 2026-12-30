@@ -153,4 +153,25 @@ class VideoDeviceLifecycleTest {
         device.disconnect();
         assertTrue(ms > 1500 && ms < 2600, "2 s video took " + ms + " ms");
     }
+
+    @Test
+    void typingAPathKeepsTheCurrentVideoPlaying() throws Exception {
+        Device device = new Device(write("typing.avi", 30, 15));
+        String next = write("typed.avi", 30, 90);
+        device.setLooping(true);
+        device.connect();
+        await(device::isStreaming, "streaming");
+        // Texte partiel gardé plus longtemps que la vidéo (0,5 s) : la boucle doit aussi survivre
+        for (String typed : new String[] {"", "/", next.substring(0, next.length() - 3)}) {
+            device.setVideoPath(typed);
+            assertEquals(typed, device.getVideoPath());
+            Thread.sleep(300);
+            assertTrue(device.isStreaming(), "typed: " + typed + " -> " + device.getStatus());
+        }
+        assertEquals(500, device.getDurationMs(), 40);
+        device.setVideoPath(next);
+        await(() -> device.getDurationMs() > 2500, "new video");
+        assertTrue(device.isStreaming());
+        device.disconnect();
+    }
 }

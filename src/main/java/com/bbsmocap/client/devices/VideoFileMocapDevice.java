@@ -26,6 +26,7 @@ public class VideoFileMocapDevice extends VideoCaptureDeviceBase {
 
     private volatile boolean paused;
     private volatile boolean ended;
+    private volatile String playingPath = "";
     private volatile boolean restartRequested;
     private volatile boolean reloadVideoRequested;
     private volatile long currentFrameIndex;
@@ -68,8 +69,11 @@ public class VideoFileMocapDevice extends VideoCaptureDeviceBase {
         String clean = path != null ? path.trim() : "";
         if (!clean.equals(this.getVideoPath())) {
             this.config.set("video_path", clean);
-            this.reloadVideoRequested = true;
-            this.resetNeutralCalibration();
+            // Called on every key press in the path field: keep playing until it names another file
+            if (isExistingFile(clean) && !clean.equals(this.playingPath)) {
+                this.reloadVideoRequested = true;
+                this.resetNeutralCalibration();
+            }
         }
     }
 
@@ -192,6 +196,7 @@ public class VideoFileMocapDevice extends VideoCaptureDeviceBase {
         this.reloadVideoRequested = false;
         this.restartRequested = false;
         this.ended = false;
+        this.playingPath = "";
         return this.startWorker("bbsmocap-video-file", this::videoLoop);
     }
 
@@ -315,10 +320,12 @@ public class VideoFileMocapDevice extends VideoCaptureDeviceBase {
     }
 
     private VideoCapture openCurrentVideo() {
-        String path = this.getVideoPath();
+        // The field may hold a half-typed path when the current video loops
+        String path = isExistingFile(this.getVideoPath()) ? this.getVideoPath() : this.playingPath;
         if (!isExistingFile(path)) {
             return null;
         }
+        this.playingPath = path;
         VideoCapture cap = new VideoCapture(path);
         if (cap.isOpened()) {
             double fps = cap.get(Videoio.CAP_PROP_FPS);
