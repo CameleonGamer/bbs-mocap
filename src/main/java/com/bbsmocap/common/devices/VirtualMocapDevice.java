@@ -4,6 +4,7 @@ import com.bbsmocap.common.data.MocapBone;
 import com.bbsmocap.common.data.MocapJointId;
 import com.bbsmocap.common.data.MocapPose;
 import org.joml.Quaternionf;
+import org.joml.Vector3f;
 
 import java.util.Map;
 
@@ -86,6 +87,9 @@ public class VirtualMocapDevice extends MocapDevice {
             default -> this.applyWalkOrRun(pose, speed, false);
         }
 
+        MocapBone root = pose.getBone(MocapJointId.PELVIS);
+        updateWorldPositions(root, root.getWorldPosition3D(), new Quaternionf());
+
         // Compute normalized 2D preview positions from 3D world coords
         for (Map.Entry<String, MocapBone> entry : pose.getBones().entrySet()) {
             MocapBone bone = entry.getValue();
@@ -100,6 +104,16 @@ public class VirtualMocapDevice extends MocapDevice {
         this.updatePose(pose);
         this.renderSyntheticPreview();
         return pose;
+    }
+
+    /** Forward kinematics: the skeleton starts in rest pose, its joints must follow the new rotations. */
+    private static void updateWorldPositions(MocapBone bone, Vector3f worldPos, Quaternionf parentRot) {
+        bone.setWorldPosition3D(worldPos);
+        Quaternionf worldRot = new Quaternionf(parentRot).mul(bone.getRotation());
+        for (MocapBone child : bone.getChildren().values()) {
+            Vector3f childPos = worldRot.transform(new Vector3f(child.getPosition())).add(worldPos);
+            updateWorldPositions(child, childPos, worldRot);
+        }
     }
 
     private void applyIdle(MocapPose pose) {
