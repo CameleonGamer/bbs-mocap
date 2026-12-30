@@ -152,8 +152,10 @@ public class SmartphoneLanServer {
         return null;
     }
 
-    private static void sendForbidden(Socket socket, OutputStream out) throws IOException {
-        byte[] body = "Scan the QR code shown in BBS Mocap to connect this phone.".getBytes(StandardCharsets.UTF_8);
+    private static void sendForbidden(Socket socket, OutputStream out, boolean french) throws IOException {
+        byte[] body = (french
+            ? "Scannez le QR code affiché dans BBS Mocap pour connecter ce téléphone."
+            : "Scan the QR code shown in BBS Mocap to connect this phone.").getBytes(StandardCharsets.UTF_8);
         out.write(("HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: "
             + body.length + "\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
         out.write(body);
@@ -274,6 +276,7 @@ public class SmartphoneLanServer {
         String host = null;
         String origin = null;
         String cookies = "";
+        boolean french = false;
         int headerCount = 0;
         boolean upgradeWs = false;
         String line;
@@ -291,6 +294,9 @@ public class SmartphoneLanServer {
                     host = val;
                 } else if ("origin".equals(name)) {
                     origin = val;
+                } else if ("accept-language".equals(name)) {
+                    // Browsers list the preferred language first
+                    french = val.toLowerCase().startsWith("fr");
                 } else if ("cookie".equals(name)) {
                     cookies = val;
                 } else if ("upgrade".equals(name) && val.toLowerCase().contains("websocket")) {
@@ -303,14 +309,14 @@ public class SmartphoneLanServer {
         int query = path.indexOf('?');
         if (!this.isPairingToken(query < 0 ? null : findValue(path.substring(query + 1), "&", "t"))
             && !this.isPairingToken(findValue(cookies, ";", COOKIE))) {
-            sendForbidden(socket, out);
+            sendForbidden(socket, out, french);
             return;
         }
 
         if (upgradeWs && wsKey != null && path.startsWith("/ws")) {
             // Browsers always send Origin: another website must not drive this server
             if (origin != null && !origin.equalsIgnoreCase("https://" + host)) {
-                sendForbidden(socket, out);
+                sendForbidden(socket, out, french);
                 return;
             }
             this.handleWebSocket(socket, in, out, wsKey);

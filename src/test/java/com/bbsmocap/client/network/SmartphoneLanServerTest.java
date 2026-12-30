@@ -97,6 +97,35 @@ class SmartphoneLanServerTest {
         assertTrue(page.contains("getUserMedia"));
     }
 
+    @Test void refusalIsInThePhoneLanguage() throws Exception {
+        assertTrue(get(tls(), "/ HTTP/1.1\r\nAccept-Language: fr-FR,fr;q=0.9,en;q=0.8\r\nX:").contains("Scannez le QR code"));
+        assertTrue(get(tls(), "/ HTTP/1.1\r\nAccept-Language: en-US,fr;q=0.5\r\nX:").contains("Scan the QR code"));
+        assertTrue(get(tls(), "/").contains("Scan the QR code"));
+    }
+
+    private static String nextCommand(Socket s) throws IOException {
+        DataInputStream in = new DataInputStream(s.getInputStream());
+        while (true) {
+            int opcode = in.readUnsignedByte() & 0x0F;
+            byte[] payload = new byte[in.readUnsignedByte()];
+            in.readFully(payload);
+            if (opcode == 0x1) return new String(payload, StandardCharsets.UTF_8);
+        }
+    }
+
+    @Test void deviceSettingsAreSentBeforeTheStreamStarts() throws Exception {
+        Socket s = tls();
+        upgrade(s, "");
+        MocapDevice device = awaitPhone(true);
+        device.getConfig().set("capture_fps", 24);
+        device.getConfig().set("resolution", "1280x720");
+        device.connect();
+        assertEquals("{\"cmd\":\"setFps\",\"fps\":24}", nextCommand(s));
+        assertEquals("{\"cmd\":\"setResolution\",\"width\":1280,\"height\":720}", nextCommand(s));
+        assertEquals("{\"cmd\":\"startStream\"}", nextCommand(s));
+        MocapDeviceManager.getInstance().unregisterDevice(device.getDeviceId());
+    }
+
     @Test void webSocketNeedsTheToken() throws Exception {
         assertTrue(upgrade(tls(), "/ws", "").contains("403"));
         assertTrue(upgrade(tls(), "/ws?t=wrong", "").contains("403"));

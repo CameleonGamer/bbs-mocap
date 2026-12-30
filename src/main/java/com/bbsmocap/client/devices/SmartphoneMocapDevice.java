@@ -110,6 +110,11 @@ public class SmartphoneMocapDevice extends VideoCaptureDeviceBase {
     public void setResolution(String res) {
         this.config.set("resolution", res);
         this.invalidateEnvironmentCapture();
+        this.sendResolution();
+    }
+
+    private void sendResolution() {
+        String res = this.config.getString("resolution", "640x480");
         int w = 640;
         int h = 480;
         if ("1920x1080".equals(res)) {
@@ -135,6 +140,10 @@ public class SmartphoneMocapDevice extends VideoCaptureDeviceBase {
 
     public void setRemoteFps(int fps) {
         this.config.set("capture_fps", fps);
+        this.sendFps(fps);
+    }
+
+    private void sendFps(int fps) {
         this.session.sendCommand("{\"cmd\":\"setFps\",\"fps\":" + fps + "}");
     }
 
@@ -145,6 +154,9 @@ public class SmartphoneMocapDevice extends VideoCaptureDeviceBase {
         }
         this.incomingJpegs.clear();
         this.startWorker("bbsmocap-phone-" + this.deviceId, this::processingLoop);
+        // The page starts with its own defaults, and forgets everything when it is reloaded
+        this.sendFps(this.config.getInt("capture_fps", 30));
+        this.sendResolution();
         this.session.sendCommand("{\"cmd\":\"startStream\"}");
         return true;
     }
