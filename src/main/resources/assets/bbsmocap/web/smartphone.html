@@ -186,6 +186,7 @@ const T = isFr ? {
   connected: 'Connecté au PC',
   live: 'En direct',
   reconnecting: 'Reconnexion...',
+  rescan: 'Rescannez le QR code',
   startTitle: 'Filmez avec ce téléphone',
   startText: "Posez-le à hauteur de taille, à 2 ou 3 mètres de vous. L'image est envoyée à votre PC par le Wi-Fi.",
   enableCam: 'Activer la caméra',
@@ -215,6 +216,7 @@ const T = isFr ? {
   connected: 'Connected to PC',
   live: 'Live',
   reconnecting: 'Reconnecting...',
+  rescan: 'Scan the QR code again',
   startTitle: 'Film with this phone',
   startText: 'Place it at waist height, 2 to 3 meters from you. The picture is sent to your PC over Wi-Fi.',
   enableCam: 'Turn on camera',
@@ -303,13 +305,16 @@ function placeGuide() {
 }
 
 let everConnected = false;
+let failedTries = 0;
 
 // The pill only talks about the link with the PC; camera problems are explained in the middle of the screen
 function updateStatus() {
   const open = ws && ws.readyState === 1;
   if (!open) {
-    statusEl.textContent = everConnected ? T.reconnecting : T.connecting;
-    statusEl.className = 'wait';
+    // The address changes each time the game starts, so retrying forever may never succeed
+    const lost = failedTries >= 4;
+    statusEl.textContent = lost ? T.rescan : (everConnected ? T.reconnecting : T.connecting);
+    statusEl.className = lost ? 'err' : 'wait';
   } else {
     const live = streaming && stream && !localPaused;
     statusEl.textContent = live ? T.live : (localPaused ? T.paused : T.connected);
@@ -416,14 +421,16 @@ async function sendCapabilities() {
 
 function connectWs() {
   const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
-  ws = new WebSocket(proto + location.host + '/ws');
+  ws = new WebSocket(proto + location.host + '/ws' + location.search);
   ws.binaryType = 'arraybuffer';
   ws.onopen = async () => {
     everConnected = true;
+    failedTries = 0;
     updateInfo();
     await sendCapabilities();
   };
   ws.onclose = () => {
+    failedTries++;
     streaming = false;
     updateInfo();
     setTimeout(connectWs, 2000);
