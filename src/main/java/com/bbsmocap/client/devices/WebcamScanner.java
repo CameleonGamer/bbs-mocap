@@ -213,16 +213,7 @@ public class WebcamScanner {
         String os = System.getProperty("os.name", "").toLowerCase();
 
         if (os.contains("linux")) {
-            for (int i = 0; i < MAX_INDEX; i++) {
-                Path p = Path.of("/sys/class/video4linux/video" + i + "/name");
-                if (Files.exists(p)) {
-                    try {
-                        names.add(Files.readString(p, StandardCharsets.UTF_8).trim());
-                    } catch (Exception ignored) {
-                    }
-                }
-            }
-            return names;
+            return readLinuxDeviceNames(Path.of("/sys/class/video4linux"));
         }
 
         if (os.contains("win")) {
@@ -234,6 +225,20 @@ public class WebcamScanner {
             return runPowerShellEncoded(
                 "Get-CimInstance Win32_PnPEntity | Where-Object { ($_.PNPClass -eq 'Camera' -or $_.Service -in @('usbvideo','ksthunk')) -and $_.Status -eq 'OK' } | Select-Object -ExpandProperty Name"
             );
+        }
+        return names;
+    }
+
+    /** Names are looked up by camera index, so a missing /dev/videoN must keep its place in the list. */
+    static List<String> readLinuxDeviceNames(Path sysDir) {
+        List<String> names = new ArrayList<>();
+        for (int i = 0; i < MAX_INDEX; i++) {
+            String name = "Camera " + i;
+            try {
+                name = Files.readString(sysDir.resolve("video" + i).resolve("name"), StandardCharsets.UTF_8).trim();
+            } catch (Exception ignored) {
+            }
+            names.add(name);
         }
         return names;
     }

@@ -353,11 +353,26 @@ public abstract class VideoCaptureDeviceBase extends MocapDevice {
         }
     }
 
+    /** Depth must follow the mirrored color image, otherwise each joint reads the opposite side. */
+    static short[] mirrorDepth(short[] depth, int width, int height) {
+        short[] out = new short[depth.length];
+        for (int y = 0; y < height; y++) {
+            for (int x = 0; x < width; x++) {
+                out[y * width + x] = depth[y * width + (width - 1 - x)];
+            }
+        }
+        return out;
+    }
+
     protected Mat prepareWorkingFrame(Mat rawBgr) {
+        return this.prepareWorkingFrame(rawBgr, this.config.getBoolean("mirror_horizontal", false));
+    }
+
+    protected Mat prepareWorkingFrame(Mat rawBgr, boolean mirrored) {
         Mat working = rawBgr;
         boolean ownWorking = false;
 
-        if (this.config.getBoolean("mirror_horizontal", false)) {
+        if (mirrored) {
             Mat flipped = new Mat();
             Core.flip(working, flipped, 1);
             working = flipped;

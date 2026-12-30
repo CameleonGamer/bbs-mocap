@@ -211,12 +211,14 @@ public class KinectMocapDevice extends VideoCaptureDeviceBase {
                 this.renderDepthPreview(depthMm, depthPreviewRgba);
                 this.writeSecondaryPreviewRgba(depthPreviewRgba);
 
-                Mat prepared = this.prepareWorkingFrame(bgrMat);
+                boolean mirrored = this.config.getBoolean("mirror_horizontal", false);
+                Mat prepared = this.prepareWorkingFrame(bgrMat, mirrored);
                 boolean ownPrepared = prepared != bgrMat;
                 this.writePrimaryPreviewFromBgr(prepared);
 
                 boolean useDepth = this.config.getBoolean("use_depth_3d", true);
-                short[] depthArg = useDepth ? depthMm : null;
+                short[] depthArg = !useDepth ? null
+                    : mirrored ? mirrorDepth(depthMm, KINECT_WIDTH, KINECT_HEIGHT) : depthMm;
 
                 if (this.calibration.isCapturing() || !this.environmentCaptured) {
                     this.processPreparedFrame(prepared, depthArg, KINECT_WIDTH, KINECT_HEIGHT, true);
