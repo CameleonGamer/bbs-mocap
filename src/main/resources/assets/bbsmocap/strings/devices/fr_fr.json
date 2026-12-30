@@ -1,0 +1,13 @@
+{
+    "bbsmocap.device_error.opencv": "OpenCV n'a pas pu être chargé sur cet ordinateur",
+    "bbsmocap.device_error.model": "Le modèle d'IA n'a pas pu être chargé : %s",
+    "bbsmocap.device_error.camera": "Impossible d'ouvrir la caméra : %s",
+    "bbsmocap.device_error.video_missing": "Choisissez un fichier vidéo existant (.mp4, .mkv, .mov, .avi)",
+    "bbsmocap.device_error.video_open": "Impossible d'ouvrir la vidéo : %s",
+    "bbsmocap.device_error.kinect_power": "Caméra Kinect hors ligne : vérifiez l'alimentation et l'USB",
+    "bbsmocap.device_error.kinect_runtime": "Kinect Runtime v1.8 ou freenect.dll est requis",
+    "bbsmocap.device_error.kinect_driver": "Impossible d'ouvrir la Kinect : vérifiez l'USB et le pilote v1.8",
+    "bbsmocap.device_error.kinect_backend": "Kinect détectée, mais son pilote est indisponible",
+    "bbsmocap.device_error.kinect_bridge": "Le module Kinect (bbs_freenect) est absent",
+    "bbsmocap.device_error.kinect_init": "La Kinect n'a pas pu démarrer"
+}

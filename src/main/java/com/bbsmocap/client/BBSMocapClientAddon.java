@@ -65,6 +65,7 @@ public class BBSMocapClientAddon implements BBSAddonMod {
     @Subscribe
     public void registerL10n(RegisterL10nEvent event) {
         event.l10n.registerOne((lang) -> new Link("bbsmocap", "strings/" + lang + ".json"));
+        event.l10n.registerOne((lang) -> new Link("bbsmocap", "strings/devices/" + lang + ".json"));
     }
 
     @Subscribe

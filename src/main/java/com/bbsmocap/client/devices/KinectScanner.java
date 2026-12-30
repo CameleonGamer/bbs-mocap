@@ -97,6 +97,7 @@ public class KinectScanner {
         }
     }
 
+    /** @return a message name for VideoCaptureDeviceBase.failWith() */
     private static String buildDiagnostic(WindowsKinectUsb usb) {
         int backendStatus = -1;
         if (KinectMocapDevice.isLibraryAvailable()) {
@@ -107,15 +108,15 @@ public class KinectScanner {
         }
 
         if (usb.motorPresent && !usb.cameraPresent) {
-            return "Camera offline: check 12V power / USB";
+            return "kinect_power";
         }
         if (backendStatus == 2) {
-            return "Need Kinect v1.8 Runtime or freenect.dll";
+            return "kinect_runtime";
         }
         if (usb.cameraErr == 28 || usb.motorErr == 28 || backendStatus == 1) {
-            return "Kinect driver/init error: check USB or SDK v1.8";
+            return "kinect_driver";
         }
-        return "Kinect USB present, backend unavailable";
+        return "kinect_backend";
     }
 
     private static WindowsKinectUsb queryWindowsKinectUsb() {

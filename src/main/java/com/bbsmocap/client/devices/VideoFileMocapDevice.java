@@ -181,7 +181,7 @@ public class VideoFileMocapDevice extends VideoCaptureDeviceBase {
         }
         String pathStr = this.getVideoPath();
         if (!isExistingFile(pathStr)) {
-            this.rejectConnection("Select an existing video file (.mp4/.mkv/.mov/.avi)");
+            this.rejectConnectionWith("video_missing");
             return false;
         }
 
@@ -208,7 +208,7 @@ public class VideoFileMocapDevice extends VideoCaptureDeviceBase {
         try {
             capture = openCurrentVideo();
             if (capture == null || !capture.isOpened()) {
-                this.fail("Cannot open video file: " + this.getVideoPath());
+                this.failWith("video_open", this.getVideoPath());
                 return;
             }
             if (!this.initModels()) {
@@ -228,7 +228,7 @@ public class VideoFileMocapDevice extends VideoCaptureDeviceBase {
                     capture.release();
                     capture = openCurrentVideo();
                     if (capture == null || !capture.isOpened()) {
-                        this.fail("Cannot open video file: " + this.getVideoPath());
+                        this.failWith("video_open", this.getVideoPath());
                         break;
                     }
                     heldFrame.release();

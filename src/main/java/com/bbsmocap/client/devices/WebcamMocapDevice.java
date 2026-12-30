@@ -54,7 +54,7 @@ public class WebcamMocapDevice extends VideoCaptureDeviceBase {
         try {
             capture = openCapture(this.index);
             if (!capture.isOpened()) {
-                this.fail("Cannot open video device " + this.index);
+                this.failWith("camera", this.deviceName);
                 return;
             }
 

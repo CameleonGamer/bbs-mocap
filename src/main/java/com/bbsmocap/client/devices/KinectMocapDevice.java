@@ -145,9 +145,9 @@ public class KinectMocapDevice extends VideoCaptureDeviceBase {
         }
         if (!libraryAvailable) {
             String diag = this.usbDiagnostic;
-            this.rejectConnection(diag != null && !diag.isEmpty()
+            this.rejectConnectionWith(diag != null && !diag.isEmpty()
                 ? diag
-                : "Kinect native bridge (bbs_freenect) missing");
+                : "kinect_bridge");
             return false;
         }
 
@@ -165,7 +165,7 @@ public class KinectMocapDevice extends VideoCaptureDeviceBase {
 
     private void captureLoop() {
         if (!initNative()) {
-            this.fail(this.buildInitFailureMessage());
+            this.failWith(this.buildInitFailureMessage());
             return;
         }
 
@@ -353,15 +353,15 @@ public class KinectMocapDevice extends VideoCaptureDeviceBase {
             try {
                 int status = getBackendStatusNative();
                 if (status == 2) {
-                    return "Need Kinect v1.8 Runtime or freenect.dll";
+                    return "kinect_runtime";
                 }
                 if (status == 1) {
-                    return "Kinect not opened: check USB / driver";
+                    return "kinect_driver";
                 }
             } catch (UnsatisfiedLinkError ignored) {
             }
         }
-        return "Failed to initialize Kinect Xbox 360";
+        return "kinect_init";
     }
 
     private static void loadNativeLibrary() {

@@ -9,6 +9,7 @@ import com.bbsmocap.common.BBSMocapAddon;
 import com.bbsmocap.common.data.MocapPose;
 import com.bbsmocap.common.devices.DeviceConfig;
 import com.bbsmocap.common.devices.MocapDevice;
+import mchorse.bbs_mod.l10n.L10n;
 import org.opencv.core.Core;
 import org.opencv.core.Mat;
 import org.opencv.core.Scalar;
@@ -31,6 +32,10 @@ public abstract class VideoCaptureDeviceBase extends MocapDevice {
     private final Object lifecycleLock = new Object();
     /** Last started worker, kept after disconnect() until it has released the camera and the models. */
     private volatile Thread lastWorker;
+    private volatile LocalizedError localizedError;
+
+    /** Resolved when displayed: L10n is not meant to be used from the capture threads. */
+    private record LocalizedError(String key, Object[] args) {}
     protected volatile boolean reloadRequested;
     protected volatile boolean pendingNeutralZero;
     protected volatile boolean neutralCalibrated;
@@ -73,6 +78,7 @@ public abstract class VideoCaptureDeviceBase extends MocapDevice {
             Thread worker = new Thread(() -> this.runWorker(previous, loop), name);
             worker.setDaemon(true);
             this.errorMessage = null;
+            this.localizedError = null;
             this.running = true;
             this.workerThread = worker;
             this.lastWorker = worker;
@@ -88,7 +94,7 @@ public abstract class VideoCaptureDeviceBase extends MocapDevice {
                 previous.join();
             }
             if (!OpenCVNativeLoader.load()) {
-                this.fail("OpenCV natives unavailable");
+                this.failWith("opencv");
             } else if (this.isCurrentWorker()) {
                 loop.run();
             }
@@ -303,7 +309,7 @@ public abstract class VideoCaptureDeviceBase extends MocapDevice {
         } catch (Exception | LinkageError e) {
             this.downloadingModel = false;
             e.printStackTrace();
-            this.fail("Model init error: " + e.getMessage());
+            this.failWith("model", e.getMessage());
             return false;
         }
     }
@@ -580,8 +586,29 @@ public abstract class VideoCaptureDeviceBase extends MocapDevice {
         }
     }
 
+    /** Same as fail() with a translated message: strings/devices/, key bbsmocap.device_error.(name). */
+    protected final void failWith(String name, Object... args) {
+        synchronized (this.lifecycleLock) {
+            if (this.ownsDevice()) {
+                this.rejectConnectionWith(name, args);
+            }
+        }
+    }
+
+    protected final void rejectConnectionWith(String name, Object... args) {
+        this.rejectConnection(null);
+        this.localizedError = new LocalizedError("bbsmocap.device_error." + name, args);
+    }
+
+    @Override
+    public String getErrorMessage() {
+        LocalizedError error = this.localizedError;
+        return error != null ? L10n.lang(error.key()).format(error.args()).get() : super.getErrorMessage();
+    }
+
     /** Reports an error found by connect() itself, before any worker is started. */
     protected final void rejectConnection(String message) {
+        this.localizedError = null;
         this.errorMessage = message;
         this.status = DeviceStatus.ERROR;
         this.running = false;
