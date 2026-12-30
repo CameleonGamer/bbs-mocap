@@ -61,6 +61,18 @@ dependencies {
     // ONNX Runtime for BlazePose 3D inference
     implementation "com.microsoft.onnxruntime:onnxruntime:1.20.0"
     include "com.microsoft.onnxruntime:onnxruntime:1.20.0"
+
+    testImplementation "org.junit.jupiter:junit-jupiter:5.11.4"
+    testRuntimeOnly "org.junit.platform:junit-platform-launcher:1.11.4"
+}
+
+test {
+    useJUnitPlatform()
+    // Les devices et le serveur LAN écrivent sous config/ : on isole les tests du projet.
+    def testRunDir = layout.buildDirectory.dir("test-run").get().asFile
+    workingDir = testRunDir
+    doFirst { testRunDir.mkdirs() }
+    testLogging { exceptionFormat = "full"; events "failed" }
 }
 
 processResources {
