@@ -458,10 +458,14 @@ function connectWs() {
         currentDeviceId = msg.deviceId || null;
         if (stream) await requestCamera();
       } else if (msg.cmd === 'setResolution') {
-        currentWidth = msg.width || 640;
-        currentHeight = msg.height || 480;
+        const width = msg.width || 640;
+        const height = msg.height || 480;
+        // Sent at each connection: only restart the camera for a real change
+        const changed = width !== currentWidth || height !== currentHeight;
+        currentWidth = width;
+        currentHeight = height;
         syncResolution();
-        if (stream) await requestCamera();
+        if (changed && stream) await requestCamera();
       } else if (msg.cmd === 'setFps') {
         targetFps = Math.max(5, Math.min(60, msg.fps || 30));
       }
