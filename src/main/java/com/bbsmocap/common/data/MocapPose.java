@@ -242,6 +242,13 @@ public class MocapPose {
             map.put("Bounds", bounds);
         }
 
+        if (this.hasFloor) {
+            MapType floor = new MapType();
+            floor.putFloat("NormY", this.floorNormY);
+            floor.putFloat("CameraTilt", this.cameraTiltDeg);
+            map.put("Floor", floor);
+        }
+
         ListType bonesList = new ListType();
         for (MocapBone bone : this.bones.values()) {
             bonesList.add(bone.toData());
@@ -272,8 +279,9 @@ public class MocapPose {
             }
         }
 
-        MapType bounds = map.getMap("Bounds");
-        if (bounds != null) {
+        // MapType.getMap() returns an empty map (never null) for a missing key
+        if (map.has("Bounds")) {
+            MapType bounds = map.getMap("Bounds");
             this.setSubjectBounds(
                 bounds.getFloat("MinX", 0),
                 bounds.getFloat("MinY", 0),
@@ -283,6 +291,9 @@ public class MocapPose {
         } else {
             this.clearSubjectBounds();
         }
+
+        MapType floor = map.getMap("Floor");
+        this.setFloorInfo(map.has("Floor"), floor.getFloat("NormY", 0.90f), floor.getFloat("CameraTilt", 0.0f));
 
         ListType bonesList = map.getList("Bones");
         if (bonesList != null) {
