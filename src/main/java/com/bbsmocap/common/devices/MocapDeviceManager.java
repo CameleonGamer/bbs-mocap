@@ -34,9 +34,7 @@ public class MocapDeviceManager {
         if (this.activeDevice == device) {
             return;
         }
-        if (this.activeDevice != null && this.activeDevice.isConnected()) {
-            this.disconnectDevice(this.activeDevice.getDeviceId());
-        }
+        this.stopDevice(this.activeDevice);
         this.activeDevice = device;
         this.notifyActiveDeviceChanged(device);
     }
@@ -58,10 +56,7 @@ public class MocapDeviceManager {
     public void unregisterDevice(String deviceId) {
         MocapDevice device = this.devices.remove(deviceId);
         if (device != null) {
-            if (device.isConnected()) {
-                device.disconnect();
-                this.notifyDeviceDisconnected(device);
-            }
+            this.stopDevice(device);
             if (this.activeDevice == device) {
                 this.activeDevice = null;
                 this.notifyActiveDeviceChanged(null);
@@ -95,9 +90,8 @@ public class MocapDeviceManager {
 
         // Only one device can be used at a time
         for (MocapDevice other : this.devices.values()) {
-            if (other != device && other.isConnected()) {
-                other.disconnect();
-                this.notifyDeviceDisconnected(other);
+            if (other != device) {
+                this.stopDevice(other);
             }
         }
 
@@ -111,7 +105,11 @@ public class MocapDeviceManager {
     }
 
     public void disconnectDevice(String deviceId) {
-        MocapDevice device = this.devices.get(deviceId);
+        this.stopDevice(this.devices.get(deviceId));
+    }
+
+    /** A device still connecting already owns a camera or a thread, so it is stopped too. */
+    private void stopDevice(MocapDevice device) {
         if (device != null && (device.isConnected() || device.getStatus() == MocapDevice.DeviceStatus.CONNECTING)) {
             device.disconnect();
             this.notifyDeviceDisconnected(device);
@@ -120,10 +118,7 @@ public class MocapDeviceManager {
 
     public void disconnectAll() {
         for (MocapDevice device : this.devices.values()) {
-            if (device.isConnected()) {
-                device.disconnect();
-                this.notifyDeviceDisconnected(device);
-            }
+            this.stopDevice(device);
         }
     }
 
