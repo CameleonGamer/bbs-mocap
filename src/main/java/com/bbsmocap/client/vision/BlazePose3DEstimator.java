@@ -108,11 +108,17 @@ public class BlazePose3DEstimator implements PoseEstimator {
         this.engineLabel = engineLabel != null ? engineLabel : "BlazePose 3D";
         this.env = OrtEnvironment.getEnvironment();
 
-        OrtSession.SessionOptions opts = new OrtSession.SessionOptions();
-        opts.setIntraOpNumThreads(Math.max(2, Math.min(6, Runtime.getRuntime().availableProcessors() / 2)));
+        try (OrtSession.SessionOptions opts = new OrtSession.SessionOptions()) {
+            opts.setIntraOpNumThreads(Math.max(2, Math.min(6, Runtime.getRuntime().availableProcessors() / 2)));
 
-        this.detSession = this.env.createSession(detModelPath.toString(), opts);
-        this.poseSession = this.env.createSession(poseModelPath.toString(), opts);
+            this.detSession = this.env.createSession(detModelPath.toString(), opts);
+            try {
+                this.poseSession = this.env.createSession(poseModelPath.toString(), opts);
+            } catch (OrtException e) {
+                this.detSession.close();
+                throw e;
+            }
+        }
 
         InputSpec detSpec = inspectInput(this.detSession, "input", true);
         this.detInputName = detSpec.name;
