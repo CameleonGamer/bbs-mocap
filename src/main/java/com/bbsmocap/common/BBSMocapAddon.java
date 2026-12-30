@@ -1,6 +1,7 @@
 package com.bbsmocap.common;
 
 import com.bbsmocap.common.devices.MocapDeviceManager;
+import mchorse.bbs_mod.BBSMod;
 import mchorse.bbs_mod.api.AddonContext;
 import mchorse.bbs_mod.api.BBSAddonMod;
 import mchorse.bbs_mod.api.Subscribe;
@@ -13,6 +14,7 @@ import mchorse.bbs_mod.settings.values.core.ValueString;
 import mchorse.bbs_mod.settings.values.numeric.ValueBoolean;
 import mchorse.bbs_mod.settings.values.numeric.ValueFloat;
 import mchorse.bbs_mod.settings.values.numeric.ValueInt;
+import mchorse.bbs_mod.ui.utils.icons.Icons;
 
 /**
  * BBS Motion Capture Addon - Common Side (BBS CML 3.0 API v2, dedicated-server safe).
@@ -47,7 +49,7 @@ public class BBSMocapAddon implements BBSAddonMod {
 
     @Subscribe
     public void registerSettings(RegisterSettingsEvent event) {
-        moduleSettings = event.register(null, MOD_ID, null, (builder) -> {
+        moduleSettings = event.register(Icons.PROCESSOR, MOD_ID, BBSMod.getSettingsPath(MOD_ID + ".json"), (builder) -> {
             builder.category(MOD_ID);
             builder.getBoolean("enabled", true);
             builder.getBoolean("show_stats", false);
