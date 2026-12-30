@@ -115,7 +115,8 @@ public class MocapPoseApplier implements MocapDeviceManager.DeviceListener {
             return this.explicitTarget;
         }
 
-        UIDashboard dashboard = BBSModClient.getDashboard();
+        // Runs every tick, even while leaving the world: getDashboard() would build one, which crashes without a world
+        UIDashboard dashboard = BBSModClient.getDashboardIfCreated();
         if (dashboard != null) {
             // Check open Form Palette / Form Editor overlay first
             Form editorForm = findPosableFormInChildren(dashboard.overlay);
