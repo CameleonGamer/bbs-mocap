@@ -20,12 +20,14 @@ import mchorse.bbs_mod.ui.framework.UIContext;
 import mchorse.bbs_mod.ui.framework.elements.UIElement;
 import mchorse.bbs_mod.ui.framework.elements.UIScrollView;
 import mchorse.bbs_mod.ui.framework.elements.buttons.UIButton;
+import mchorse.bbs_mod.ui.framework.elements.buttons.UIIcon;
 import mchorse.bbs_mod.ui.framework.elements.buttons.UIToggle;
 import mchorse.bbs_mod.ui.framework.elements.input.UITrackpad;
 import mchorse.bbs_mod.ui.framework.elements.input.list.UILabelList;
 import mchorse.bbs_mod.ui.framework.elements.input.list.UIStringList;
 import mchorse.bbs_mod.ui.framework.elements.input.text.UITextbox;
 import mchorse.bbs_mod.ui.framework.elements.utils.Batcher2D;
+import mchorse.bbs_mod.ui.framework.elements.utils.FontRenderer;
 import mchorse.bbs_mod.ui.framework.elements.utils.UILabel;
 import mchorse.bbs_mod.ui.utils.Area;
 import mchorse.bbs_mod.ui.utils.Label;
@@ -34,6 +36,7 @@ import mchorse.bbs_mod.ui.utils.icons.Icons;
 import mchorse.bbs_mod.utils.Direction;
 
 import java.util.List;
+import java.util.function.Consumer;
 
 /**
  * Desktop DCC Outliner / 3D Viewport / Property Inspector panel for Actor Configuration.
@@ -44,9 +47,10 @@ public class UIActorConfigPanel extends UIDashboardPanel {
 
     private final UILabel titleLabel;
     private final UILabel formTargetLabel;
-    private final UILabel statusLabel;
-    private final UILabel guideLabel;
+    private final MocapUiTheme.StatusLabel statusLabel;
 
+    private final MocapUiTheme.DesktopButton pickModelBtn;
+    private final MocapUiTheme.DesktopButton autoPresetBtn;
     private final UIButton clearModelBtn;
 
     // Column 1: Joint Mapping List
@@ -93,180 +97,164 @@ public class UIActorConfigPanel extends UIDashboardPanel {
         super(dashboard);
         this.config = MocapActorConfig.getInstance();
 
-        // Top Window Bar: Title + Target Badge + Status + Step Guide + Buttons
-        this.titleLabel = new UILabel(L10n.lang("bbsmocap.actor.title")).color(MocapUiTheme.TEXT_PRIMARY);
-        this.titleLabel.relative(this).xy(42, 10).w(165).h(14);
+        // Title bar: title + target model on line 1, guidance / last result on line 2
+        this.titleLabel = MocapUiTheme.label(L10n.lang("bbsmocap.actor.title"), MocapUiTheme.TEXT_PRIMARY);
+        this.titleLabel.relative(this).xy(42, 7).w(150).h(12);
 
-        this.formTargetLabel = new UILabel(L10n.lang("bbsmocap.actor.no_target")).color(MocapUiTheme.ACCENT_BLUE);
-        this.formTargetLabel.relative(this).xy(212, 10).w(260).h(14);
+        this.formTargetLabel = MocapUiTheme.label(L10n.lang("bbsmocap.actor.no_target"), MocapUiTheme.TEXT_SECONDARY);
+        this.formTargetLabel.labelAnchor(1.0F, 0.5F).relative(this).xy(196, 7).w(1.0F, -204).h(12);
 
-        this.statusLabel = new UILabel(L10n.lang("bbsmocap.actor.autosave_hint")).color(MocapUiTheme.ACCENT_EMERALD);
-        this.statusLabel.relative(this).xy(476, 10).w(1.0F, -488).h(14);
+        this.statusLabel = MocapUiTheme.status(L10n.lang("bbsmocap.actor.guide"), MocapUiTheme.TEXT_SECONDARY);
+        this.statusLabel.relative(this).xy(42, 20).w(1.0F, -54).h(12);
 
-        this.guideLabel = new UILabel(L10n.lang("bbsmocap.actor.guide")).color(MocapUiTheme.TEXT_MUTED);
-        this.guideLabel.relative(this).xy(42, 26).w(1.0F, -56).h(14);
+        this.pickModelBtn = MocapUiTheme.primaryButton(L10n.lang("bbsmocap.actor.pick_model"), (b) -> this.openModelPicker());
+        this.pickModelBtn.relative(this).xy(12, 40).wh(96, 20);
+        this.pickModelBtn.tooltip(L10n.lang("bbsmocap.actor.pick_model_tip"), Direction.BOTTOM);
 
-        UIButton pickModelBtn = MocapUiTheme.accentButton(L10n.lang("bbsmocap.actor.pick_model"), 0xFFB45309, (b) -> this.openModelPicker());
-        pickModelBtn.relative(this).xy(12, 44).wh(108, 20);
-        pickModelBtn.tooltip(L10n.lang("bbsmocap.actor.pick_model_tip"), Direction.BOTTOM);
-
-        this.clearModelBtn = MocapUiTheme.accentButton(L10n.lang("bbsmocap.actor.back_replay"), 0xFF7F1D1D, (b) -> {
-            this.pinnedForm = null;
-            MocapPoseApplier.getInstance().setExplicitTarget(null);
-            this.lastInspectedForm = null;
-            this.statusLabel.label = L10n.lang("bbsmocap.actor.sync_replay");
-            this.statusLabel.color(MocapUiTheme.ACCENT_BLUE);
-        });
-        this.clearModelBtn.relative(this).xy(123, 44).wh(52, 20);
-        this.clearModelBtn.tooltip(L10n.lang("bbsmocap.actor.clear_model_tip"), Direction.BOTTOM);
-        this.clearModelBtn.setVisible(false);
-
-        UIButton autoPresetBtn = MocapUiTheme.accentButton(L10n.lang("bbsmocap.actor.preset_auto"), 0xFF0F766E, (b) -> this.applyAutoDetect());
-        autoPresetBtn.relative(this).xy(180, 44).wh(112, 20);
-        autoPresetBtn.tooltip(L10n.lang("bbsmocap.actor.preset_auto_tip"), Direction.BOTTOM);
+        this.autoPresetBtn = MocapUiTheme.button(L10n.lang("bbsmocap.actor.preset_auto"), (b) -> this.applyAutoDetect());
+        this.autoPresetBtn.relative(this).xy(112, 40).wh(96, 20);
+        this.autoPresetBtn.tooltip(L10n.lang("bbsmocap.actor.preset_auto_tip"), Direction.BOTTOM);
 
         UIButton emoticonsPresetBtn = MocapUiTheme.button(L10n.lang("bbsmocap.actor.preset_emoticons"), (b) -> this.applyPreset(MocapActorConfig.PRESET_EMOTICONS));
-        emoticonsPresetBtn.relative(this).xy(296, 44).wh(90, 20);
+        emoticonsPresetBtn.relative(this).xy(220, 40).wh(96, 20);
         emoticonsPresetBtn.tooltip(L10n.lang("bbsmocap.actor.preset_emoticons_tip"), Direction.BOTTOM);
 
         UIButton standardPresetBtn = MocapUiTheme.button(L10n.lang("bbsmocap.actor.preset_standard"), (b) -> this.applyPreset(MocapActorConfig.PRESET_STANDARD));
-        standardPresetBtn.relative(this).xy(390, 44).wh(98, 20);
+        standardPresetBtn.relative(this).xy(320, 40).wh(96, 20);
         standardPresetBtn.tooltip(L10n.lang("bbsmocap.actor.preset_standard_tip"), Direction.BOTTOM);
 
-        // Column 1: Mapped Joint Outliner
-        this.listCard = MocapUiTheme.cardPanel(MocapUiTheme.ACCENT_BLUE, L10n.lang("bbsmocap.ui.card.joints"));
-        this.listCard.relative(this).xy(10, 74).w(232).h(1.0F, -84);
+        // Last in the row, so nothing moves or leaves a hole when it is hidden
+        this.clearModelBtn = MocapUiTheme.button(L10n.lang("bbsmocap.actor.back_replay"), (b) -> {
+            this.pinnedForm = null;
+            MocapPoseApplier.getInstance().setExplicitTarget(null);
+            this.lastInspectedForm = null;
+            this.statusLabel.set(L10n.lang("bbsmocap.actor.sync_replay"), MocapUiTheme.ACCENT_TEAL);
+        });
+        this.clearModelBtn.relative(this).x(1.0F, -122).y(40).wh(112, 20);
+        this.clearModelBtn.tooltip(L10n.lang("bbsmocap.actor.clear_model_tip"), Direction.BOTTOM);
+        this.clearModelBtn.setVisible(false);
 
-        UILabel jointLegend = new UILabel(L10n.lang("bbsmocap.actor.legend")).color(MocapUiTheme.TEXT_MUTED);
+        // Column 1: Mapped Joint Outliner
+        this.listCard = MocapUiTheme.cardPanel(MocapUiTheme.ACCENT_AMBER, L10n.lang("bbsmocap.ui.card.joints"));
+        this.listCard.relative(this).xy(10, 74).w(0.36F, -14).h(1.0F, -84);
+
+        UILabel jointLegend = MocapUiTheme.label(L10n.lang("bbsmocap.actor.legend"), MocapUiTheme.TEXT_MUTED);
         jointLegend.relative(this.listCard).xy(8, 24).w(1.0F, -16).h(12);
 
-        this.jointList = MocapUiTheme.labelList(this::pickJoint);
+        this.jointList = new UIJointList(this::pickJoint);
         this.jointList.relative(this.listCard).xy(8, 38).w(1.0F, -16).h(1.0F, -46);
         this.listCard.add(jointLegend, this.jointList);
 
         // Column 2: 3D Preview + Real Model Bones List
-        this.previewCard = MocapUiTheme.cardPanel(MocapUiTheme.ACCENT_VIOLET, L10n.lang("bbsmocap.ui.card.preview"));
-        this.previewCard.relative(this).xy(248, 74).w(198).h(1.0F, -84);
+        this.previewCard = MocapUiTheme.cardPanel(MocapUiTheme.ACCENT_AMBER, L10n.lang("bbsmocap.ui.card.preview"));
+        this.previewCard.relative(this).x(0.36F, 4).y(74).w(0.27F, -8).h(1.0F, -84);
 
         this.modelViewport = new UIModelPreviewViewport();
-        this.modelViewport.relative(this.previewCard).xy(8, 26).w(1.0F, -16).h(168);
+        this.modelViewport.relative(this.previewCard).xy(8, 28).w(1.0F, -16).h(0.5F, -36);
 
-        this.modelBonesHeader = new UILabel(L10n.lang("bbsmocap.actor.model_bones").format(0)).color(MocapUiTheme.TEXT_PRIMARY);
-        this.modelBonesHeader.relative(this.previewCard).xy(8, 200).w(1.0F, -16).h(14);
-
-        UILabel bonesHint = new UILabel(L10n.lang("bbsmocap.actor.bones_click_hint")).color(MocapUiTheme.TEXT_MUTED);
-        bonesHint.relative(this.previewCard).xy(8, 214).w(1.0F, -16).h(14);
+        this.modelBonesHeader = MocapUiTheme.label(L10n.lang("bbsmocap.actor.model_bones").format(0), MocapUiTheme.TEXT_SECONDARY);
+        this.modelBonesHeader.relative(this.previewCard).x(8).y(0.5F, -3).w(1.0F, -16).h(14);
+        this.modelBonesHeader.tooltip(L10n.lang("bbsmocap.actor.bones_click_hint"), Direction.TOP);
 
         this.modelBonesList = MocapUiTheme.stringList((sel) -> {
             if (sel != null && !sel.isEmpty() && this.selected != null) {
                 this.assignBoneToSelected(sel.get(0));
             }
         });
-        this.modelBonesList.relative(this.previewCard).xy(8, 230).w(1.0F, -16).h(1.0F, -238);
+        this.modelBonesList.relative(this.previewCard).x(8).y(0.5F, 14).w(1.0F, -16).h(0.5F, -22);
 
-        this.previewCard.add(this.modelViewport, this.modelBonesHeader, bonesHint, this.modelBonesList);
+        this.previewCard.add(this.modelViewport, this.modelBonesHeader, this.modelBonesList);
 
         // Column 3: Property Inspector
-        this.rightScroll = new UIScrollView();
-        this.rightScroll.relative(this).xy(452, 74).w(1.0F, -462).h(1.0F, -84);
-        this.rightScroll.column(8).vertical().stretch().scroll();
+        this.rightScroll = MocapUiTheme.cardColumn();
+        this.rightScroll.relative(this).x(0.63F, 4).y(74).w(0.37F, -8).h(1.0F, -84);
 
         // Card A: Bone Binding
-        MocapUiTheme.UICard linkCard = MocapUiTheme.card(MocapUiTheme.ACCENT_BLUE, L10n.lang("bbsmocap.actor.binding_header"));
-        this.jointLabel = new UILabel(L10n.lang("bbsmocap.actor.nojoint")).color(MocapUiTheme.ACCENT_BLUE);
-        this.jointLabel.h(14);
-
-        UILabel targetLabel = new UILabel(L10n.lang("bbsmocap.actor.target")).color(MocapUiTheme.TEXT_SECONDARY);
-        targetLabel.h(14);
+        MocapUiTheme.UICard linkCard = MocapUiTheme.card(MocapUiTheme.ACCENT_AMBER, L10n.lang("bbsmocap.actor.binding_header"));
+        this.jointLabel = MocapUiTheme.label(L10n.lang("bbsmocap.actor.nojoint"), MocapUiTheme.TEXT_PRIMARY);
 
         this.targetBone = MocapUiTheme.textbox((text) -> {
             if (this.selected != null) {
                 this.selected.targetBone = text.trim();
                 this.config.save();
-                this.refreshCurrentJointRow();
             }
         });
         this.targetBone.h(20);
 
-        UIButton pickBoneBtn = MocapUiTheme.primaryButton(L10n.lang("bbsmocap.actor.pick_bone"), (b) -> this.openBonePickerMenu());
+        UIButton pickBoneBtn = MocapUiTheme.button(L10n.lang("bbsmocap.actor.pick_bone"), (b) -> this.openBonePickerMenu());
         pickBoneBtn.wh(72, 20);
 
-        UIButton clearBoneBtn = MocapUiTheme.button(IKey.raw("x"), (b) -> this.assignBoneToSelected(""));
+        UIIcon clearBoneBtn = MocapUiTheme.iconButton(Icons.CLOSE, (b) -> this.assignBoneToSelected(""));
         clearBoneBtn.wh(20, 20);
         clearBoneBtn.tooltip(L10n.lang("bbsmocap.actor.clear_bone_tip"), Direction.TOP);
 
         UIElement boneRow = UI.row(4, this.targetBone, pickBoneBtn, clearBoneBtn);
         boneRow.h(20);
 
-        UILabel targetHint = new UILabel(L10n.lang("bbsmocap.actor.target_hint")).color(MocapUiTheme.TEXT_MUTED);
-        targetHint.h(14);
+        UIElement targetHint = MocapUiTheme.hint(L10n.lang("bbsmocap.actor.target_hint"));
 
-        linkCard.add(this.jointLabel, targetLabel, boneRow, targetHint);
+        linkCard.add(this.jointLabel, boneRow, targetHint);
 
         // Card B: Rotation Axes
-        MocapUiTheme.UICard rotCard = MocapUiTheme.card(MocapUiTheme.ACCENT_EMERALD, L10n.lang("bbsmocap.actor.rotation"));
+        MocapUiTheme.UICard rotCard = MocapUiTheme.card(MocapUiTheme.ACCENT_AMBER, L10n.lang("bbsmocap.ui.card.rotation"));
         this.rotationToggle = MocapUiTheme.toggle(L10n.lang("bbsmocap.actor.rotation"), false, (t) -> {
             if (this.selected != null) {
                 this.selected.rotationEnabled = t.getValue();
                 this.config.save();
-                this.refreshCurrentJointRow();
             }
         });
         this.rotationToggle.h(20);
 
-        UILabel rotHint = new UILabel(L10n.lang("bbsmocap.actor.rot_hint")).color(MocapUiTheme.TEXT_MUTED);
-        rotHint.h(14);
+        UIElement rotHint = MocapUiTheme.hint(L10n.lang("bbsmocap.actor.rot_hint"));
 
         this.rotationX = this.axisToggle("bbsmocap.actor.axisx", (t, j) -> j.rotationX = t.getValue());
         this.invertRotX = this.axisToggle("bbsmocap.actor.invert", (t, j) -> j.invertRotX = t.getValue());
-        UIElement rxRow = UI.row(6, this.rotationX, this.invertRotX);
+        UIElement rxRow = UI.row(14, this.rotationX, this.invertRotX);
         rxRow.h(20);
 
         this.rotationY = this.axisToggle("bbsmocap.actor.axisy", (t, j) -> j.rotationY = t.getValue());
         this.invertRotY = this.axisToggle("bbsmocap.actor.invert", (t, j) -> j.invertRotY = t.getValue());
-        UIElement ryRow = UI.row(6, this.rotationY, this.invertRotY);
+        UIElement ryRow = UI.row(14, this.rotationY, this.invertRotY);
         ryRow.h(20);
 
         this.rotationZ = this.axisToggle("bbsmocap.actor.axisz", (t, j) -> j.rotationZ = t.getValue());
         this.invertRotZ = this.axisToggle("bbsmocap.actor.invert", (t, j) -> j.invertRotZ = t.getValue());
-        UIElement rzRow = UI.row(6, this.rotationZ, this.invertRotZ);
+        UIElement rzRow = UI.row(14, this.rotationZ, this.invertRotZ);
         rzRow.h(20);
 
         rotCard.add(this.rotationToggle, rotHint, rxRow, ryRow, rzRow);
 
         // Card C: Translation & Axes
-        MocapUiTheme.UICard transCard = MocapUiTheme.card(MocapUiTheme.ACCENT_AMBER, L10n.lang("bbsmocap.actor.translation"));
+        MocapUiTheme.UICard transCard = MocapUiTheme.card(MocapUiTheme.ACCENT_AMBER, L10n.lang("bbsmocap.ui.card.position"));
         this.translationToggle = MocapUiTheme.toggle(L10n.lang("bbsmocap.actor.translation"), false, (t) -> {
             if (this.selected != null) {
                 this.selected.translationEnabled = t.getValue();
                 this.config.save();
-                this.refreshCurrentJointRow();
             }
         });
         this.translationToggle.h(20);
 
-        UILabel transHint = new UILabel(L10n.lang("bbsmocap.actor.trans_hint")).color(MocapUiTheme.TEXT_MUTED);
-        transHint.h(14);
+        UIElement transHint = MocapUiTheme.hint(L10n.lang("bbsmocap.actor.trans_hint"));
 
         this.translationX = this.axisToggle("bbsmocap.actor.axisx", (t, j) -> j.translationX = t.getValue());
         this.invertTransX = this.axisToggle("bbsmocap.actor.invert", (t, j) -> j.invertTransX = t.getValue());
-        UIElement txRow = UI.row(6, this.translationX, this.invertTransX);
+        UIElement txRow = UI.row(14, this.translationX, this.invertTransX);
         txRow.h(20);
 
         this.translationY = this.axisToggle("bbsmocap.actor.axisy", (t, j) -> j.translationY = t.getValue());
         this.invertTransY = this.axisToggle("bbsmocap.actor.invert", (t, j) -> j.invertTransY = t.getValue());
-        UIElement tyRow = UI.row(6, this.translationY, this.invertTransY);
+        UIElement tyRow = UI.row(14, this.translationY, this.invertTransY);
         tyRow.h(20);
 
         this.translationZ = this.axisToggle("bbsmocap.actor.axisz", (t, j) -> j.translationZ = t.getValue());
         this.invertTransZ = this.axisToggle("bbsmocap.actor.invert", (t, j) -> j.invertTransZ = t.getValue());
-        UIElement tzRow = UI.row(6, this.translationZ, this.invertTransZ);
+        UIElement tzRow = UI.row(14, this.translationZ, this.invertTransZ);
         tzRow.h(20);
 
         transCard.add(this.translationToggle, transHint, txRow, tyRow, tzRow);
 
         // Card D: Multipliers & Ground Lock
-        MocapUiTheme.UICard scaleCard = MocapUiTheme.card(MocapUiTheme.ACCENT_VIOLET, L10n.lang("bbsmocap.actor.scaling_header"));
+        MocapUiTheme.UICard scaleCard = MocapUiTheme.card(MocapUiTheme.ACCENT_AMBER, L10n.lang("bbsmocap.actor.scaling_header"));
         this.rotScaleTrackpad = MocapUiTheme.trackpad((v) -> {
             if (this.selected != null) {
                 this.selected.rotationScale = (float) v.doubleValue();
@@ -301,9 +289,8 @@ public class UIActorConfigPanel extends UIDashboardPanel {
         this.rightScroll.add(linkCard, rotCard, transCard, scaleCard);
 
         this.add(
-            this.titleLabel, this.formTargetLabel, this.statusLabel, this.guideLabel,
-            pickModelBtn, this.clearModelBtn,
-            autoPresetBtn, emoticonsPresetBtn, standardPresetBtn,
+            this.titleLabel, this.formTargetLabel, this.statusLabel,
+            this.pickModelBtn, this.autoPresetBtn, emoticonsPresetBtn, standardPresetBtn, this.clearModelBtn,
             this.listCard, this.previewCard, this.rightScroll
         );
 
@@ -335,8 +322,7 @@ public class UIActorConfigPanel extends UIDashboardPanel {
                 MocapPoseApplier.getInstance().setExplicitTarget(this.pinnedForm);
                 this.lastInspectedForm = null;
                 this.clearModelBtn.setVisible(true);
-                this.statusLabel.label = L10n.lang("bbsmocap.actor.model_pinned").format(this.pinnedForm.getDisplayName());
-                this.statusLabel.color(MocapUiTheme.ACCENT_BLUE);
+                this.statusLabel.set(L10n.lang("bbsmocap.actor.model_pinned").format(this.pinnedForm.getDisplayName()), MocapUiTheme.ACCENT_AMBER);
             }
         });
     }
@@ -379,7 +365,6 @@ public class UIActorConfigPanel extends UIDashboardPanel {
         }
         this.targetBone.setText(clean);
         this.config.save();
-        this.refreshCurrentJointRow();
     }
 
     private void openBonePickerMenu() {
@@ -415,8 +400,7 @@ public class UIActorConfigPanel extends UIDashboardPanel {
         this.selected.translationScale = 1.0f;
         this.config.save();
         this.loadJointIntoForm(this.selected);
-        this.statusLabel.label = L10n.lang("bbsmocap.actor.joint_reset_done");
-        this.statusLabel.color(MocapUiTheme.ACCENT_BLUE);
+        this.statusLabel.set(L10n.lang("bbsmocap.actor.joint_reset_done"), MocapUiTheme.ACCENT_AMBER);
     }
 
     private void applyScaleToAllJoints() {
@@ -427,8 +411,7 @@ public class UIActorConfigPanel extends UIDashboardPanel {
             jc.translationScale = ts;
         }
         this.config.save();
-        this.statusLabel.label = L10n.lang("bbsmocap.actor.scale_all_done");
-        this.statusLabel.color(MocapUiTheme.ACCENT_EMERALD);
+        this.statusLabel.set(L10n.lang("bbsmocap.actor.scale_all_done"), MocapUiTheme.ACCENT_TEAL);
     }
 
     private void applyAutoDetect() {
@@ -463,11 +446,9 @@ public class UIActorConfigPanel extends UIDashboardPanel {
         this.config.save();
         this.populateJointList();
         if (detectedCount > 0 && target != null) {
-            this.statusLabel.label = L10n.lang("bbsmocap.actor.auto_detected").format(detectedCount, target.getDisplayName());
-            this.statusLabel.color(MocapUiTheme.ACCENT_EMERALD);
+            this.statusLabel.set(L10n.lang("bbsmocap.actor.auto_detected").format(detectedCount, target.getDisplayName()), MocapUiTheme.ACCENT_TEAL);
         } else {
-            this.statusLabel.label = L10n.lang("bbsmocap.actor.need_model_hint");
-            this.statusLabel.color(MocapUiTheme.ACCENT_AMBER);
+            this.statusLabel.set(L10n.lang("bbsmocap.actor.need_model_hint"), MocapUiTheme.ACCENT_AMBER);
         }
     }
 
@@ -475,18 +456,7 @@ public class UIActorConfigPanel extends UIDashboardPanel {
         this.config.applyPreset(preset);
         this.config.save();
         this.populateJointList();
-        this.statusLabel.label = L10n.lang("bbsmocap.actor.preset_applied");
-        this.statusLabel.color(MocapUiTheme.ACCENT_BLUE);
-    }
-
-    private String formatJointRow(MocapJointConfig j) {
-        String name = L10n.lang("bbsmocap.joint." + j.jointName).get();
-        boolean active = j.targetBone != null && !j.targetBone.isEmpty() && (j.rotationEnabled || j.translationEnabled);
-        if (!active) {
-            return "[--] " + name;
-        }
-        String mode = (j.rotationEnabled && j.translationEnabled) ? "R+T" : (j.rotationEnabled ? "R" : "T");
-        return "[" + mode + "] " + name + " -> " + j.targetBone;
+        this.statusLabel.set(L10n.lang("bbsmocap.actor.preset_applied"), MocapUiTheme.ACCENT_AMBER);
     }
 
     private void populateJointList() {
@@ -494,20 +464,13 @@ public class UIActorConfigPanel extends UIDashboardPanel {
         this.jointList.clear();
         List<MocapJointConfig> list = this.config.getJointList();
         for (MocapJointConfig joint : list) {
-            this.jointList.add(IKey.raw(this.formatJointRow(joint)), joint);
+            this.jointList.add(L10n.lang("bbsmocap.joint." + joint.jointName), joint);
         }
         if (!list.isEmpty()) {
             int idx = Math.min(prevIdx, list.size() - 1);
             this.jointList.setIndex(idx);
             this.loadJointIntoForm(list.get(idx));
         }
-    }
-
-    private void refreshCurrentJointRow() {
-        if (this.selected == null) {
-            return;
-        }
-        this.jointList.setCurrentTitle(this.formatJointRow(this.selected));
     }
 
     private void pickJoint(List<Label<MocapJointConfig>> list) {
@@ -519,7 +482,7 @@ public class UIActorConfigPanel extends UIDashboardPanel {
 
     private void loadJointIntoForm(MocapJointConfig joint) {
         this.selected = joint;
-        this.jointLabel.label = L10n.lang("bbsmocap.actor.joint").format(L10n.lang("bbsmocap.joint." + joint.jointName));
+        this.jointLabel.label = L10n.lang("bbsmocap.joint." + joint.jointName);
         this.rotationToggle.setValue(joint.rotationEnabled);
         this.rotationX.setValue(joint.rotationX);
         this.rotationY.setValue(joint.rotationY);
@@ -550,11 +513,13 @@ public class UIActorConfigPanel extends UIDashboardPanel {
         Form target = this.getEffectiveTargetForm();
         if (target != null) {
             this.formTargetLabel.label = L10n.lang("bbsmocap.actor.target_form").format(target.getDisplayName());
-            this.formTargetLabel.color(MocapUiTheme.ACCENT_BLUE);
+            this.formTargetLabel.color(MocapUiTheme.ACCENT_TEAL);
         } else {
             this.formTargetLabel.label = L10n.lang("bbsmocap.actor.no_target");
-            this.formTargetLabel.color(MocapUiTheme.ACCENT_AMBER);
+            this.formTargetLabel.color(MocapUiTheme.TEXT_SECONDARY);
         }
+        this.pickModelBtn.setPrimary(target == null);
+        this.autoPresetBtn.setPrimary(target != null);
 
         Form renderForm = this.getPreviewRenderForm();
         this.modelViewport.setForm(renderForm, target != null);
@@ -615,7 +580,46 @@ public class UIActorConfigPanel extends UIDashboardPanel {
             String badge = this.activeTarget
                 ? L10n.lang("bbsmocap.actor.preview_live").get()
                 : L10n.lang("bbsmocap.actor.preview_sample").get();
-            MocapUiTheme.drawDotPill(b, a.x + 6, a.y + 6, badge, this.activeTarget ? MocapUiTheme.ACCENT_EMERALD : MocapUiTheme.TEXT_MUTED);
+            MocapUiTheme.drawDotPill(b, a.x + 6, a.y + 6, badge, this.activeTarget ? MocapUiTheme.ACCENT_TEAL : MocapUiTheme.TEXT_MUTED);
+        }
+    }
+
+    /**
+     * Joint on the left, target bone and transmitted channels on the right.
+     * Reads the configuration while drawing, so every edit shows up at once.
+     */
+    private static class UIJointList extends MocapUiTheme.DesktopLabelList<MocapJointConfig> {
+
+        UIJointList(Consumer<List<Label<MocapJointConfig>>> callback) {
+            super(callback);
+        }
+
+        @Override
+        protected void renderElementPart(
+            UIContext context, Label<MocapJointConfig> element, int i, int x, int y, boolean hover, boolean selected
+        ) {
+            MocapJointConfig joint = element.value;
+            boolean linked = joint.targetBone != null && !joint.targetBone.isEmpty()
+                && (joint.rotationEnabled || joint.translationEnabled);
+            Batcher2D b = context.batcher;
+            FontRenderer font = b.getFont();
+            int ty = y + (this.scroll.scrollItemSize - font.getHeight()) / 2;
+            int right = x + this.area.w - 10;
+
+            String mode = !linked ? "-" : (joint.rotationEnabled ? "R" : "") + (joint.translationEnabled ? "T" : "");
+            b.text(mode, right - font.getWidth(mode), ty, linked ? MocapUiTheme.ACCENT_AMBER : MocapUiTheme.TEXT_DISABLED, false);
+            right -= 18;
+
+            String name = element.title.get();
+            int nameColor = !linked ? MocapUiTheme.TEXT_MUTED : (selected || hover ? MocapUiTheme.TEXT_PRIMARY : MocapUiTheme.TEXT_SECONDARY);
+            String fittedName = font.limitToWidth(name, Math.max(8, right - x - 10));
+            b.text(fittedName, x + 10, ty, nameColor, false);
+
+            int room = right - (x + 10 + font.getWidth(fittedName) + 8);
+            if (linked && room > 16) {
+                String bone = font.limitToWidth(joint.targetBone, room);
+                b.text(bone, right - font.getWidth(bone), ty, MocapUiTheme.TEXT_MUTED, false);
+            }
         }
     }
 

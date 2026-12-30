@@ -23,9 +23,9 @@ import mchorse.bbs_mod.ui.framework.elements.buttons.UIToggle;
 import mchorse.bbs_mod.ui.framework.elements.input.UITrackpad;
 import mchorse.bbs_mod.ui.framework.elements.input.text.UITextbox;
 import mchorse.bbs_mod.ui.framework.elements.utils.UILabel;
-import mchorse.bbs_mod.ui.utils.Area;
 import mchorse.bbs_mod.ui.utils.UI;
 import mchorse.bbs_mod.ui.utils.UIUtils;
+import mchorse.bbs_mod.ui.utils.icons.Icons;
 
 import java.util.Locale;
 
@@ -45,7 +45,8 @@ public class UIMocapConfigPanel extends UIDashboardPanel {
     private final MocapDeviceManager manager;
 
     private final UILabel titleLabel;
-    private final UILabel deviceLabel;
+    private final MocapUiTheme.StatusLabel deviceLabel;
+    private final UIElement emptyState;
     private final UIScrollView scroll;
 
     // General Card
@@ -60,20 +61,20 @@ public class UIMocapConfigPanel extends UIDashboardPanel {
     private final UIButton pitchDownBtn;
     private final UILabel tiltLabel;
     private final UIToggle depth3dToggle;
-    private final UIButton ledBtn;
+    private final MocapUiTheme.SelectButton ledBtn;
 
     // Smartphone Card
     private final MocapUiTheme.UICard phoneCard;
     private final UITrackpad phoneZoom;
     private final UIButton phoneLensBtn;
     private final UIButton phoneFacingBtn;
-    private final UIButton phoneResBtn;
+    private final MocapUiTheme.SelectButton phoneResBtn;
     private final UIToggle phoneTorchToggle;
     private final UITrackpad phoneExposure;
 
     // Webcam / Other USB Card
     private final MocapUiTheme.UICard usbCard;
-    private final UIButton usbResBtn;
+    private final MocapUiTheme.SelectButton usbResBtn;
     private final UITrackpad usbExposure;
     private final UITrackpad usbGain;
     private final UIToggle usbAutoFocus;
@@ -88,26 +89,26 @@ public class UIMocapConfigPanel extends UIDashboardPanel {
     private final UIButton videoRestartBtn;
     private final UIToggle videoLoopToggle;
     private final UITrackpad videoSpeedTrackpad;
-    private final UILabel videoTimeLabel;
+    private final MocapUiTheme.StatusLabel videoTimeLabel;
     private String lastVideoPathSeen = "";
 
     // Virtual test device Card
     private final MocapUiTheme.UICard virtualCard;
-    private final UIButton virtualMotionBtn;
+    private final MocapUiTheme.SelectButton virtualMotionBtn;
     private final UITrackpad virtualSpeed;
 
     // Mandatory session-only Environment Capture Card
     private final MocapUiTheme.UICard envCard;
     private final UITrackpad envDelay;
-    private final UIButton envCaptureBtn;
-    private final UILabel envStatusLabel;
+    private final MocapUiTheme.DesktopButton envCaptureBtn;
+    private final MocapUiTheme.StatusLabel envStatusLabel;
 
     // AI Engine, Floor Detection & NVIDIA Maxine Card
     private final MocapUiTheme.UICard aiCard;
-    private final UIButton aiEngineBtn;
+    private final MocapUiTheme.SelectButton aiEngineBtn;
     private final UIToggle floorToggle;
-    private final UILabel floorStatusLabel;
-    private final UILabel aiStatusLabel;
+    private final MocapUiTheme.StatusLabel floorStatusLabel;
+    private final MocapUiTheme.StatusLabel aiStatusLabel;
     private final UIButton nvidiaSdkBtn;
     private final UIButton nvidiaRescanBtn;
 
@@ -117,18 +118,34 @@ public class UIMocapConfigPanel extends UIDashboardPanel {
         super(dashboard);
         this.manager = MocapDeviceManager.getInstance();
 
-        this.titleLabel = new UILabel(L10n.lang("bbsmocap.config.title")).color(MocapUiTheme.TEXT_PRIMARY);
-        this.titleLabel.relative(this).xy(42, 12).w(212).h(14);
+        this.titleLabel = MocapUiTheme.label(L10n.lang("bbsmocap.config.title"), MocapUiTheme.TEXT_PRIMARY);
+        this.titleLabel.relative(this).xy(42, 7).w(1.0F, -54).h(12);
 
-        this.deviceLabel = new UILabel(L10n.lang("bbsmocap.config.nodevice")).color(MocapUiTheme.ACCENT_BLUE);
-        this.deviceLabel.relative(this).xy(260, 12).w(1.0F, -274).h(14);
+        this.deviceLabel = MocapUiTheme.status(L10n.lang("bbsmocap.setup.nodevice"), MocapUiTheme.TEXT_SECONDARY);
+        this.deviceLabel.relative(this).xy(42, 20).w(1.0F, -54).h(12);
 
-        this.scroll = new UIScrollView();
-        this.scroll.relative(this).x(0.5F).y(48).w(0.84F).h(1.0F, -58).anchor(0.5F, 0.0F);
-        this.scroll.column(8).vertical().stretch().scroll();
+        this.scroll = MocapUiTheme.cardColumn();
+        this.scroll.relative(this).x(0.5F).y(48).w(1.0F, -20).h(1.0F, -58).anchor(0.5F, 0.0F);
+        this.scroll.getFlex().w.max = 480;
+
+        // --- Empty state: says where to go instead of leaving a blank page ---
+        UILabel emptyTitle = MocapUiTheme.label(L10n.lang("bbsmocap.setup.nodevice"), MocapUiTheme.TEXT_PRIMARY);
+        emptyTitle.labelAnchor(0.5F, 0.5F);
+        UIButton openSetupBtn = MocapUiTheme.primaryButton(L10n.lang("bbsmocap.config.open_setup"), (b) ->
+            this.dashboard.setPanel(this.dashboard.getPanel(UIMocapSetupPanel.class))
+        );
+        openSetupBtn.h(20);
+        this.emptyState = new UIElement();
+        this.emptyState.relative(this).x(0.5F).y(0.5F, 10).w(260).anchor(0.5F, 0.5F);
+        this.emptyState.column(8).vertical().stretch();
+        this.emptyState.add(
+            emptyTitle,
+            MocapUiTheme.hint(L10n.lang("bbsmocap.config.empty_hint")).textAnchorX(0.5F),
+            openSetupBtn
+        );
 
         // --- General Card ---
-        this.generalCard = MocapUiTheme.card(MocapUiTheme.ACCENT_BLUE, L10n.lang("bbsmocap.ui.card.general"));
+        this.generalCard = MocapUiTheme.card(MocapUiTheme.ACCENT_AMBER, L10n.lang("bbsmocap.ui.card.general"));
         this.captureFps = MocapUiTheme.trackpad((v) -> {
             MocapDevice active = this.manager.getActiveDevice();
             if (active != null && active.getConfig() != null) {
@@ -152,9 +169,13 @@ public class UIMocapConfigPanel extends UIDashboardPanel {
         this.generalCard.add(this.captureFps, this.groundLockToggle);
 
         // --- Kinect Card ---
-        this.kinectCard = MocapUiTheme.card(MocapUiTheme.ACCENT_BLUE, L10n.lang("bbsmocap.config.kinect.header"));
-        this.tiltLabel = new UILabel(L10n.lang("bbsmocap.config.kinect.tilt").format("0")).color(MocapUiTheme.TEXT_SECONDARY);
-        this.tiltLabel.h(14);
+        this.kinectCard = MocapUiTheme.card(MocapUiTheme.ACCENT_AMBER, L10n.lang("bbsmocap.config.kinect.header"));
+        this.tiltLabel = MocapUiTheme.label(L10n.lang("bbsmocap.config.kinect.tilt").format("0"), MocapUiTheme.TEXT_SECONDARY);
+        UIElement tiltDial = new UITiltDial();
+        tiltDial.w(26);
+        UIElement tiltHeader = UI.row(4, this.tiltLabel, tiltDial);
+        tiltHeader.h(26);
+        this.tiltLabel.h(26);
         this.pitchUpBtn = MocapUiTheme.button(L10n.lang("bbsmocap.config.kinect.pitch_up"), (b) -> {
             if (this.manager.getActiveDevice() instanceof KinectMocapDevice k) {
                 k.pitchUp();
@@ -181,17 +202,12 @@ public class UIMocapConfigPanel extends UIDashboardPanel {
             }
         });
         this.depth3dToggle.h(20);
-        this.ledBtn = MocapUiTheme.button(L10n.lang("bbsmocap.config.kinect.led"), (b) -> {
-            if (this.manager.getActiveDevice() instanceof KinectMocapDevice k) {
-                int next = (k.getConfig().getInt("led_mode", 1) + 1) % 7;
-                k.setLedMode(next);
-            }
-        });
+        this.ledBtn = MocapUiTheme.select(L10n.lang("bbsmocap.config.kinect.led"), (b) -> this.openLedMenu());
         this.ledBtn.h(20);
-        this.kinectCard.add(this.tiltLabel, tiltRow, this.depth3dToggle, this.ledBtn);
+        this.kinectCard.add(tiltHeader, tiltRow, this.depth3dToggle, this.ledBtn);
 
         // --- Smartphone Card ---
-        this.phoneCard = MocapUiTheme.card(MocapUiTheme.ACCENT_BLUE, L10n.lang("bbsmocap.config.phone.header"));
+        this.phoneCard = MocapUiTheme.card(MocapUiTheme.ACCENT_AMBER, L10n.lang("bbsmocap.config.phone.header"));
         this.phoneZoom = MocapUiTheme.trackpad((v) -> {
             if (this.manager.getActiveDevice() instanceof SmartphoneMocapDevice phone) {
                 phone.setZoom((float) v.doubleValue());
@@ -218,19 +234,7 @@ public class UIMocapConfigPanel extends UIDashboardPanel {
         UIElement phoneBtnRow = UI.row(4, this.phoneLensBtn, this.phoneFacingBtn);
         phoneBtnRow.h(20);
 
-        this.phoneResBtn = MocapUiTheme.button(L10n.lang("bbsmocap.config.resolution"), (b) -> {
-            if (this.manager.getActiveDevice() instanceof SmartphoneMocapDevice phone) {
-                String cur = phone.getConfig().getString("resolution", "640x480");
-                int idx = 0;
-                for (int i = 0; i < RESOLUTIONS.length; i++) {
-                    if (RESOLUTIONS[i].equals(cur)) {
-                        idx = (i + 1) % RESOLUTIONS.length;
-                        break;
-                    }
-                }
-                phone.setResolution(RESOLUTIONS[idx]);
-            }
-        });
+        this.phoneResBtn = MocapUiTheme.select(L10n.lang("bbsmocap.config.resolution"), (b) -> this.openResolutionMenu());
         this.phoneResBtn.h(20);
 
         this.phoneTorchToggle = MocapUiTheme.toggle(L10n.lang("bbsmocap.config.phone.torch"), false, (t) -> {
@@ -252,20 +256,8 @@ public class UIMocapConfigPanel extends UIDashboardPanel {
         this.phoneCard.add(this.phoneZoom, phoneBtnRow, this.phoneResBtn, this.phoneTorchToggle, this.phoneExposure);
 
         // --- Webcam / Other USB Card ---
-        this.usbCard = MocapUiTheme.card(MocapUiTheme.ACCENT_BLUE, L10n.lang("bbsmocap.config.webcam.header"));
-        this.usbResBtn = MocapUiTheme.button(L10n.lang("bbsmocap.config.resolution"), (b) -> {
-            if (this.manager.getActiveDevice() instanceof WebcamMocapDevice cam) {
-                String cur = cam.getConfig().getString("resolution", "640x480");
-                int idx = 0;
-                for (int i = 0; i < RESOLUTIONS.length; i++) {
-                    if (RESOLUTIONS[i].equals(cur)) {
-                        idx = (i + 1) % RESOLUTIONS.length;
-                        break;
-                    }
-                }
-                cam.setResolution(RESOLUTIONS[idx]);
-            }
-        });
+        this.usbCard = MocapUiTheme.card(MocapUiTheme.ACCENT_AMBER, L10n.lang("bbsmocap.config.webcam.header"));
+        this.usbResBtn = MocapUiTheme.select(L10n.lang("bbsmocap.config.resolution"), (b) -> this.openResolutionMenu());
         this.usbResBtn.h(20);
 
         this.usbExposure = MocapUiTheme.trackpad((v) -> this.setUsbHardware("exposure", (float) v.doubleValue()));
@@ -305,7 +297,7 @@ public class UIMocapConfigPanel extends UIDashboardPanel {
         );
 
         // --- Video File (.mp4/.mkv) Card ---
-        this.videoFileCard = MocapUiTheme.card(MocapUiTheme.ACCENT_VIOLET, L10n.lang("bbsmocap.video.header"));
+        this.videoFileCard = MocapUiTheme.card(MocapUiTheme.ACCENT_AMBER, L10n.lang("bbsmocap.video.header"));
         this.videoPathBox = MocapUiTheme.textbox((txt) -> {
             if (this.manager.getActiveDevice() instanceof VideoFileMocapDevice vf) {
                 vf.setVideoPath(txt);
@@ -313,7 +305,7 @@ public class UIMocapConfigPanel extends UIDashboardPanel {
         });
         this.videoPathBox.h(20);
 
-        this.videoBrowseBtn = MocapUiTheme.accentButton(L10n.lang("bbsmocap.video.browse"), 0xFFB45309, (b) -> {
+        this.videoBrowseBtn = MocapUiTheme.button(L10n.lang("bbsmocap.video.browse"), (b) -> {
             if (this.manager.getActiveDevice() instanceof VideoFileMocapDevice vf) {
                 vf.browseVideoAsync();
             }
@@ -352,7 +344,7 @@ public class UIMocapConfigPanel extends UIDashboardPanel {
         this.videoSpeedTrackpad.forcedLabel(L10n.lang("bbsmocap.editor.speed"));
         this.videoSpeedTrackpad.h(20);
 
-        this.videoTimeLabel = new UILabel(IKey.raw("0:00.0 / 0:00.0")).color(MocapUiTheme.TEXT_SECONDARY);
+        this.videoTimeLabel = MocapUiTheme.status(IKey.raw("0:00.0 / 0:00.0"), MocapUiTheme.TEXT_SECONDARY);
         this.videoTimeLabel.h(16);
 
         this.videoFileCard.add(
@@ -361,8 +353,8 @@ public class UIMocapConfigPanel extends UIDashboardPanel {
         );
 
         // --- Optional Virtual Device Card ---
-        this.virtualCard = MocapUiTheme.card(MocapUiTheme.ACCENT_VIOLET, L10n.lang("bbsmocap.config.virtual.header"));
-        this.virtualMotionBtn = MocapUiTheme.button(L10n.lang("bbsmocap.config.motion"), (b) -> this.cycleVirtualMotion());
+        this.virtualCard = MocapUiTheme.card(MocapUiTheme.ACCENT_AMBER, L10n.lang("bbsmocap.config.virtual.header"));
+        this.virtualMotionBtn = MocapUiTheme.select(L10n.lang("bbsmocap.config.motion"), (b) -> this.openMotionMenu());
         this.virtualMotionBtn.h(20);
         this.virtualSpeed = MocapUiTheme.trackpad((v) -> {
             MocapDevice active = this.manager.getActiveDevice();
@@ -382,16 +374,19 @@ public class UIMocapConfigPanel extends UIDashboardPanel {
         this.envDelay.forcedLabel(L10n.lang("bbsmocap.config.envdelay"));
         this.envDelay.h(20);
 
-        this.envCaptureBtn = MocapUiTheme.accentButton(L10n.lang("bbsmocap.config.envcapture"), 0xFFB45309, (b) -> this.startEnvironmentCapture());
+        this.envCaptureBtn = MocapUiTheme.primaryButton(L10n.lang("bbsmocap.config.envcapture"), (b) -> this.startEnvironmentCapture());
         this.envCaptureBtn.h(20);
 
-        this.envStatusLabel = new UILabel(L10n.lang("bbsmocap.config.envready")).color(MocapUiTheme.TEXT_SECONDARY);
-        this.envStatusLabel.h(18);
-        this.envCard.add(this.envDelay, this.envCaptureBtn, this.envStatusLabel);
+        this.envStatusLabel = MocapUiTheme.status(L10n.lang("bbsmocap.config.envready"), MocapUiTheme.ACCENT_AMBER);
+        this.envStatusLabel.h(16);
+        this.envCard.add(
+            MocapUiTheme.hint(L10n.lang("bbsmocap.config.env_hint")),
+            this.envDelay, this.envCaptureBtn, this.envStatusLabel
+        );
 
         // --- AI Engine, Floor Detection & NVIDIA Maxine Card ---
-        this.aiCard = MocapUiTheme.card(MocapUiTheme.ACCENT_EMERALD, L10n.lang("bbsmocap.config.ai.header"));
-        this.aiEngineBtn = MocapUiTheme.accentButton(L10n.lang("bbsmocap.config.ai.engine").format("Auto"), 0xFF0F766E, (b) -> this.cycleAiEngine());
+        this.aiCard = MocapUiTheme.card(MocapUiTheme.ACCENT_TEAL, L10n.lang("bbsmocap.config.ai.header"));
+        this.aiEngineBtn = MocapUiTheme.select(L10n.lang("bbsmocap.config.ai.engine"), (b) -> this.openAiEngineMenu());
         this.aiEngineBtn.h(20);
 
         this.floorToggle = MocapUiTheme.toggle(
@@ -401,11 +396,9 @@ public class UIMocapConfigPanel extends UIDashboardPanel {
         );
         this.floorToggle.h(20);
 
-        this.floorStatusLabel = new UILabel(L10n.lang("bbsmocap.config.ai.floor_wait")).color(MocapUiTheme.TEXT_SECONDARY);
-        this.floorStatusLabel.h(14);
+        this.floorStatusLabel = MocapUiTheme.status(L10n.lang("bbsmocap.config.ai.floor_wait"), MocapUiTheme.TEXT_SECONDARY);
 
-        this.aiStatusLabel = new UILabel(L10n.lang("bbsmocap.config.ai.nv_nogpu")).color(MocapUiTheme.TEXT_SECONDARY);
-        this.aiStatusLabel.h(14);
+        this.aiStatusLabel = MocapUiTheme.status(L10n.lang("bbsmocap.config.ai.nv_nogpu"), MocapUiTheme.TEXT_SECONDARY);
 
         this.nvidiaSdkBtn = MocapUiTheme.button(
             L10n.lang("bbsmocap.config.ai.get_sdk"),
@@ -422,20 +415,21 @@ public class UIMocapConfigPanel extends UIDashboardPanel {
         UIElement nvRow = UI.row(4, this.nvidiaSdkBtn, this.nvidiaRescanBtn);
         nvRow.h(20);
 
-        this.aiCard.add(this.aiEngineBtn, this.floorToggle, this.floorStatusLabel, this.aiStatusLabel, nvRow);
+        this.aiCard.add(this.aiEngineBtn, this.aiStatusLabel, nvRow, this.floorToggle, this.floorStatusLabel);
 
+        // Mandatory step, then the device itself, then shared settings
         this.scroll.add(
-            this.generalCard,
             this.envCard,
-            this.aiCard,
             this.videoFileCard,
             this.kinectCard,
             this.phoneCard,
             this.usbCard,
-            this.virtualCard
+            this.virtualCard,
+            this.generalCard,
+            this.aiCard
         );
 
-        this.add(this.titleLabel, this.deviceLabel, this.scroll);
+        this.add(this.titleLabel, this.deviceLabel, this.scroll, this.emptyState);
     }
 
     private void setUsbHardware(String key, float value) {
@@ -450,15 +444,20 @@ public class UIMocapConfigPanel extends UIDashboardPanel {
         super.update();
 
         MocapDevice active = this.manager.getActiveDevice();
+        this.scroll.setVisible(active != null);
+        this.emptyState.setVisible(active == null);
         if (active == null) {
-            this.deviceLabel.label = L10n.lang("bbsmocap.config.nodevice");
-            this.scroll.setVisible(false);
+            this.deviceLabel.set(L10n.lang("bbsmocap.setup.nodevice"), MocapUiTheme.TEXT_SECONDARY);
             return;
         }
 
-        this.scroll.setVisible(true);
-        this.deviceLabel.label = L10n.lang("bbsmocap.config.device")
-            .format(active.getDeviceName(), active.getCategory().name());
+        boolean connected = active.isConnected();
+        String category = L10n.lang("bbsmocap.category." + active.getCategory().name().toLowerCase(Locale.ROOT)).get();
+        String state = L10n.lang(connected ? "bbsmocap.setup.connected" : "bbsmocap.setup.disconnected").get();
+        this.deviceLabel.set(
+            L10n.lang("bbsmocap.config.device").format(active.getDeviceName(), category, state),
+            connected ? MocapUiTheme.ACCENT_TEAL : MocapUiTheme.TEXT_SECONDARY
+        );
 
         MocapDevice.DeviceCategory cat = active.getCategory();
         boolean visChanged = false;
@@ -471,31 +470,25 @@ public class UIMocapConfigPanel extends UIDashboardPanel {
         visChanged |= setVis(this.virtualCard, cat == MocapDevice.DeviceCategory.VIRTUAL);
 
         String currentEngine = BBSMocapAddon.getAiEngine();
-        this.aiEngineBtn.label = L10n.lang("bbsmocap.config.ai.engine")
-            .format(L10n.lang("bbsmocap.config.ai." + currentEngine).get());
+        this.aiEngineBtn.setValue(L10n.lang("bbsmocap.config.ai." + currentEngine));
 
         this.groundLockToggle.setValue(BBSMocapAddon.isGroundLockEnabled());
 
         if (active.isFloorDetected()) {
-            this.floorStatusLabel.label = L10n.lang("bbsmocap.config.ai.floor_active")
-                .format(String.format(Locale.ROOT, "%.1f", active.getCameraTiltDeg()));
-            this.floorStatusLabel.color(MocapUiTheme.ACCENT_EMERALD);
+            this.floorStatusLabel.set(L10n.lang("bbsmocap.config.ai.floor_active")
+                .format(String.format(Locale.ROOT, "%.1f", active.getCameraTiltDeg())), MocapUiTheme.ACCENT_TEAL);
         } else {
-            this.floorStatusLabel.label = L10n.lang("bbsmocap.config.ai.floor_wait");
-            this.floorStatusLabel.color(MocapUiTheme.TEXT_SECONDARY);
+            this.floorStatusLabel.set(L10n.lang("bbsmocap.config.ai.floor_wait"), MocapUiTheme.TEXT_SECONDARY);
         }
 
         String gpu = NvidiaMaxinePoseEstimator.getDetectedGpuName();
         if (NvidiaMaxinePoseEstimator.isSdkAvailable()) {
-            this.aiStatusLabel.label = L10n.lang("bbsmocap.config.ai.nv_ready")
-                .format(gpu.isEmpty() ? "NVIDIA RTX" : gpu);
-            this.aiStatusLabel.color(MocapUiTheme.ACCENT_EMERALD);
+            this.aiStatusLabel.set(L10n.lang("bbsmocap.config.ai.nv_ready")
+                .format(gpu.isEmpty() ? "NVIDIA RTX" : gpu), MocapUiTheme.ACCENT_TEAL);
         } else if (!gpu.isEmpty()) {
-            this.aiStatusLabel.label = L10n.lang("bbsmocap.config.ai.nv_missing").format(gpu);
-            this.aiStatusLabel.color(MocapUiTheme.ACCENT_AMBER);
+            this.aiStatusLabel.set(L10n.lang("bbsmocap.config.ai.nv_missing").format(gpu), MocapUiTheme.ACCENT_AMBER);
         } else {
-            this.aiStatusLabel.label = L10n.lang("bbsmocap.config.ai.nv_nogpu");
-            this.aiStatusLabel.color(MocapUiTheme.TEXT_SECONDARY);
+            this.aiStatusLabel.set(L10n.lang("bbsmocap.config.ai.nv_nogpu"), MocapUiTheme.TEXT_SECONDARY);
         }
 
         if (active != this.lastSyncedDevice || visChanged) {
@@ -509,18 +502,17 @@ public class UIMocapConfigPanel extends UIDashboardPanel {
             if (active instanceof KinectMocapDevice k) {
                 this.tiltLabel.label = L10n.lang("bbsmocap.config.kinect.tilt").format(Math.round(k.getMotorAngle()));
                 int ledIdx = Math.max(0, Math.min(6, cfg.getInt("led_mode", 1)));
-                String ledName = L10n.lang("bbsmocap.config.kinect.led_" + ledIdx).get();
-                this.ledBtn.label = L10n.lang("bbsmocap.config.kinect.led").format(ledName);
+                this.ledBtn.setValue(L10n.lang("bbsmocap.config.kinect.led_" + ledIdx));
             } else if (active instanceof SmartphoneMocapDevice phone) {
-                this.phoneLensBtn.label = IKey.raw("Lens: " + phone.getCurrentLensLabel());
+                this.phoneLensBtn.label = L10n.lang("bbsmocap.config.phone.lens_value").format(phone.getCurrentLensLabel());
                 String facing = cfg.getString("camera_facing", "environment");
                 this.phoneFacingBtn.label = L10n.lang("user".equals(facing) ? "bbsmocap.config.phone.front" : "bbsmocap.config.phone.rear");
-                this.phoneResBtn.label = IKey.raw("Resolution: " + cfg.getString("resolution", "640x480"));
+                this.phoneResBtn.setValue(IKey.raw(cfg.getString("resolution", "640x480")));
             } else if (active instanceof WebcamMocapDevice) {
                 this.usbCard.setTitle(L10n.lang(
                     cat == MocapDevice.DeviceCategory.OTHER_USB ? "bbsmocap.config.otherusb.header" : "bbsmocap.config.webcam.header"
                 ));
-                this.usbResBtn.label = IKey.raw("Resolution: " + cfg.getString("resolution", "640x480"));
+                this.usbResBtn.setValue(IKey.raw(cfg.getString("resolution", "640x480")));
             } else if (active instanceof VideoFileMocapDevice vf) {
                 String p = vf.getVideoPath();
                 if (!p.equals(this.lastVideoPathSeen)) {
@@ -531,30 +523,35 @@ public class UIMocapConfigPanel extends UIDashboardPanel {
                 this.videoTimeLabel.label = IKey.raw(
                     MocapUiTheme.formatDuration(vf.getCurrentTimeMs()) + " / " + MocapUiTheme.formatDuration(vf.getDurationMs())
                 );
+                this.videoTimeLabel.setProgress(vf.getProgressRatio());
+                this.videoTimeLabel.color(vf.isPaused() ? MocapUiTheme.TEXT_SECONDARY : MocapUiTheme.ACCENT_AMBER);
             } else if (cat == MocapDevice.DeviceCategory.VIRTUAL) {
-                this.virtualMotionBtn.label = L10n.lang("bbsmocap.config.motion." + cfg.getString("motion_type", "walk"));
+                this.virtualMotionBtn.setValue(L10n.lang("bbsmocap.config.motion." + cfg.getString("motion_type", "walk")));
             }
         }
 
-        if (active.isEnvironmentCountdownActive()) {
+        this.envCaptureBtn.setPrimary(!active.isEnvironmentCaptured());
+        this.envCaptureBtn.setEnabled(connected && !active.isEnvironmentCapturing());
+        this.envStatusLabel.setProgress(-1.0f);
+        if (!connected) {
+            this.envCaptureBtn.label = L10n.lang("bbsmocap.config.envcapture");
+            this.envStatusLabel.set(L10n.lang("bbsmocap.config.envneedconnect"), MocapUiTheme.TEXT_SECONDARY);
+        } else if (active.isEnvironmentCountdownActive()) {
             int secs = active.getEnvironmentCountdownSeconds();
             this.envCaptureBtn.label = L10n.lang("bbsmocap.config.envcancel").format(secs);
-            this.envStatusLabel.label = L10n.lang("bbsmocap.config.envcountdown").format(secs);
-            this.envStatusLabel.color(MocapUiTheme.ACCENT_AMBER);
+            this.envStatusLabel.set(L10n.lang("bbsmocap.config.envcountdown").format(secs), MocapUiTheme.ACCENT_AMBER);
+            this.envStatusLabel.setProgress(active.getEnvironmentCountdownProgress());
         } else if (active.isEnvironmentCapturing()) {
             int pct = Math.max(0, Math.min(100, Math.round(active.getEnvironmentCaptureProgress() * 100.0f)));
-            IKey capturingText = L10n.lang("bbsmocap.config.envcapturing_pct").format(pct);
-            this.envCaptureBtn.label = capturingText;
-            this.envStatusLabel.label = capturingText;
-            this.envStatusLabel.color(MocapUiTheme.ACCENT_BLUE);
+            this.envCaptureBtn.label = L10n.lang("bbsmocap.config.envcapturing");
+            this.envStatusLabel.set(L10n.lang("bbsmocap.config.envcapturing_pct").format(pct), MocapUiTheme.ACCENT_AMBER);
+            this.envStatusLabel.setProgress(active.getEnvironmentCaptureProgress());
         } else if (active.isEnvironmentCaptured()) {
-            this.envCaptureBtn.label = L10n.lang("bbsmocap.config.envcapture");
-            this.envStatusLabel.label = L10n.lang("bbsmocap.config.envdone");
-            this.envStatusLabel.color(MocapUiTheme.ACCENT_EMERALD);
+            this.envCaptureBtn.label = L10n.lang("bbsmocap.config.envrecapture");
+            this.envStatusLabel.set(L10n.lang("bbsmocap.config.envdone"), MocapUiTheme.ACCENT_TEAL);
         } else {
             this.envCaptureBtn.label = L10n.lang("bbsmocap.config.envcapture");
-            this.envStatusLabel.label = L10n.lang("bbsmocap.config.envready");
-            this.envStatusLabel.color(MocapUiTheme.ACCENT_AMBER);
+            this.envStatusLabel.set(L10n.lang("bbsmocap.config.envready"), MocapUiTheme.ACCENT_AMBER);
         }
     }
 
@@ -569,44 +566,8 @@ public class UIMocapConfigPanel extends UIDashboardPanel {
     @Override
     public void render(UIContext context) {
         MocapUiTheme.drawPanelBackdrop(context.batcher, this.area);
-        MocapUiTheme.drawWindowHeader(context.batcher, this.area, 38);
+        MocapUiTheme.drawWindowHeader(context.batcher, this.area, MocapUiTheme.HEADER_HEIGHT);
         super.render(context);
-
-        MocapDevice active = this.manager.getActiveDevice();
-        if (active == null) {
-            return;
-        }
-
-        if (this.envCard.isVisible() && (active.isEnvironmentCountdownActive() || active.isEnvironmentCapturing())) {
-            Area bar = this.envStatusLabel.area;
-            if (bar.w > 8 && bar.h > 0) {
-                float prog = active.isEnvironmentCountdownActive()
-                    ? active.getEnvironmentCountdownProgress()
-                    : active.getEnvironmentCaptureProgress();
-                int fillColor = active.isEnvironmentCountdownActive() ? MocapUiTheme.ACCENT_AMBER : MocapUiTheme.ACCENT_BLUE;
-                MocapUiTheme.drawProgressBar(context.batcher, bar.x, bar.ey() - 4, bar.w, 5, prog, fillColor);
-            }
-        }
-
-        if (this.kinectCard.isVisible() && active instanceof KinectMocapDevice k) {
-            Area tArea = this.tiltLabel.area;
-            if (tArea.w >= 48) {
-                MocapUiTheme.drawTiltDial(
-                    context.batcher,
-                    tArea.ex() - 14.0f,
-                    tArea.y + 8.0f,
-                    11.0f,
-                    (float) k.getMotorAngle()
-                );
-            }
-        }
-
-        if (this.videoFileCard.isVisible() && active instanceof VideoFileMocapDevice vf) {
-            Area bar = this.videoTimeLabel.area;
-            if (bar.w > 8 && bar.h > 0) {
-                MocapUiTheme.drawProgressBar(context.batcher, bar.x, bar.ey() - 4, bar.w, 5, vf.getProgressRatio(), MocapUiTheme.ACCENT_VIOLET);
-            }
-        }
     }
 
     private void syncWidgetsFromDevice(MocapDevice active) {
@@ -642,26 +603,56 @@ public class UIMocapConfigPanel extends UIDashboardPanel {
         }
     }
 
-    private void cycleVirtualMotion() {
+    private void openMotionMenu() {
         MocapDevice active = this.manager.getActiveDevice();
         if (active == null || active.getConfig() == null) {
             return;
         }
         String current = active.getConfig().getString("motion_type", "walk");
-        int idx = 0;
-        for (int i = 0; i < MOTION_TYPES.length; i++) {
-            if (MOTION_TYPES[i].equals(current)) {
-                idx = (i + 1) % MOTION_TYPES.length;
-                break;
+        this.getContext().replaceContextMenu((menu) -> {
+            for (String motion : MOTION_TYPES) {
+                menu.action(Icons.PLAYER, L10n.lang("bbsmocap.config.motion." + motion), motion.equals(current),
+                    () -> active.getConfig().set("motion_type", motion));
             }
+        });
+    }
+
+    private void openResolutionMenu() {
+        MocapDevice active = this.manager.getActiveDevice();
+        if (active == null || active.getConfig() == null) {
+            return;
         }
-        active.getConfig().set("motion_type", MOTION_TYPES[idx]);
+        String current = active.getConfig().getString("resolution", "640x480");
+        this.getContext().replaceContextMenu((menu) -> {
+            for (String resolution : RESOLUTIONS) {
+                menu.action(Icons.CAMERA, IKey.raw(resolution), resolution.equals(current), () -> {
+                    if (active instanceof SmartphoneMocapDevice phone) {
+                        phone.setResolution(resolution);
+                    } else if (active instanceof WebcamMocapDevice cam) {
+                        cam.setResolution(resolution);
+                    }
+                });
+            }
+        });
+    }
+
+    private void openLedMenu() {
+        if (!(this.manager.getActiveDevice() instanceof KinectMocapDevice kinect)) {
+            return;
+        }
+        int current = kinect.getConfig().getInt("led_mode", 1);
+        this.getContext().replaceContextMenu((menu) -> {
+            for (int i = 0; i < 7; i++) {
+                int mode = i;
+                menu.action(Icons.LIGHT, L10n.lang("bbsmocap.config.kinect.led_" + mode), mode == current,
+                    () -> kinect.setLedMode(mode));
+            }
+        });
     }
 
     private void startEnvironmentCapture() {
         MocapDevice active = this.manager.getActiveDevice();
         if (active == null || !active.isConnected()) {
-            this.envStatusLabel.label = L10n.lang("bbsmocap.config.envneedconnect");
             return;
         }
         if (active.isEnvironmentCountdownActive()) {
@@ -672,20 +663,18 @@ public class UIMocapConfigPanel extends UIDashboardPanel {
         active.startEnvironmentCaptureWithDelay(delay);
     }
 
-    private void cycleAiEngine() {
-        String cur = BBSMocapAddon.getAiEngine();
-        int idx = 0;
-        for (int i = 0; i < AI_ENGINES.length; i++) {
-            if (AI_ENGINES[i].equals(cur)) {
-                idx = (i + 1) % AI_ENGINES.length;
-                break;
+    private void openAiEngineMenu() {
+        String current = BBSMocapAddon.getAiEngine();
+        this.getContext().replaceContextMenu((menu) -> {
+            for (String engine : AI_ENGINES) {
+                menu.action(Icons.PROCESSOR, L10n.lang("bbsmocap.config.ai." + engine), engine.equals(current), () -> {
+                    BBSMocapAddon.setAiEngine(engine);
+                    if (this.manager.getActiveDevice() instanceof VideoCaptureDeviceBase vdb) {
+                        vdb.reloadAiEngine();
+                    }
+                });
             }
-        }
-        String next = AI_ENGINES[idx];
-        BBSMocapAddon.setAiEngine(next);
-        if (this.manager.getActiveDevice() instanceof VideoCaptureDeviceBase vdb) {
-            vdb.reloadAiEngine();
-        }
+        });
     }
 
     private void rescanNvidiaSdk() {
@@ -697,6 +686,18 @@ public class UIMocapConfigPanel extends UIDashboardPanel {
             if ("auto".equals(cur) || "nvidia_maxine".equals(cur)) {
                 vdb.reloadAiEngine();
             }
+        }
+    }
+
+    private static class UITiltDial extends UIElement {
+        @Override
+        public void render(UIContext context) {
+            if (MocapDeviceManager.getInstance().getActiveDevice() instanceof KinectMocapDevice kinect) {
+                MocapUiTheme.drawTiltDial(
+                    context.batcher, this.area.mx(), this.area.my(), 12.0f, (float) kinect.getMotorAngle()
+                );
+            }
+            super.render(context);
         }
     }
 }

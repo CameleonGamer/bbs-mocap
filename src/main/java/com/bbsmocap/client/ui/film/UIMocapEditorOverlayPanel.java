@@ -11,20 +11,23 @@ import com.bbsmocap.common.recording.MocapClip;
 import mchorse.bbs_mod.BBSModClient;
 import mchorse.bbs_mod.film.replays.Replay;
 import mchorse.bbs_mod.l10n.L10n;
-import mchorse.bbs_mod.l10n.keys.IKey;
 import mchorse.bbs_mod.ui.dashboard.UIDashboard;
 import mchorse.bbs_mod.ui.film.UIFilmPanel;
 import mchorse.bbs_mod.ui.framework.UIContext;
 import mchorse.bbs_mod.ui.framework.elements.UIElement;
 import mchorse.bbs_mod.ui.framework.elements.UIScrollView;
 import mchorse.bbs_mod.ui.framework.elements.buttons.UIButton;
+import mchorse.bbs_mod.ui.framework.elements.buttons.UIIcon;
 import mchorse.bbs_mod.ui.framework.elements.buttons.UIToggle;
 import mchorse.bbs_mod.ui.framework.elements.input.UITrackpad;
 import mchorse.bbs_mod.ui.framework.elements.input.list.UIStringList;
 import mchorse.bbs_mod.ui.framework.elements.input.text.UITextbox;
+import mchorse.bbs_mod.ui.framework.elements.overlay.UIConfirmOverlayPanel;
+import mchorse.bbs_mod.ui.framework.elements.overlay.UIOverlay;
 import mchorse.bbs_mod.ui.framework.elements.overlay.UIOverlayPanel;
 import mchorse.bbs_mod.ui.framework.elements.utils.UILabel;
 import mchorse.bbs_mod.ui.utils.UI;
+import mchorse.bbs_mod.ui.utils.icons.Icons;
 import mchorse.bbs_mod.utils.Direction;
 import net.fabricmc.loader.api.FabricLoader;
 
@@ -48,15 +51,19 @@ public class UIMocapEditorOverlayPanel extends UIOverlayPanel {
     private final UIStringList fileList;
     private final UITextbox saveNameBox;
     private final UILabel infoLabel;
-    private final UILabel statusLabel;
+    private final MocapUiTheme.StatusLabel statusLabel;
+    /** Need a loaded clip. */
+    private final List<UIElement> clipControls = new ArrayList<>();
+    private final UIButton undoBtn;
+    private final UIButton redoBtn;
 
     private final UITrackpad inTrackpad;
     private final UITrackpad outTrackpad;
     private final UITrackpad speedTrackpad;
     private final UITrackpad keyStepTrackpad;
 
-    private final UIButton playPauseBtn;
-    private final UIToggle loopToggle;
+    private final UIIcon playPauseBtn;
+    private final UIIcon loopBtn;
     private final UIToggle insertAtCursorToggle;
     private final UIToggle mergeRangeToggle;
     private final UIToggle perBoneToggle;
@@ -71,41 +78,43 @@ public class UIMocapEditorOverlayPanel extends UIOverlayPanel {
     private Path currentFile;
 
     private boolean playing;
+    private boolean looping = true;
     private long playheadMs;
     private long lastRenderMs;
 
     public UIMocapEditorOverlayPanel() {
         super(L10n.lang("bbsmocap.editor.title"));
 
-        this.leftColumn = new UIScrollView();
-        this.leftColumn.relative(this.content).xy(10, 10).w(252).h(1.0F, -20);
-        this.leftColumn.column(8).vertical().stretch().scroll();
+        this.leftColumn = MocapUiTheme.cardColumn();
+        this.leftColumn.relative(this.content).xy(10, 10).w(260).h(1.0F, -34);
 
         // Card 1: Recordings Library
-        MocapUiTheme.UICard libCard = MocapUiTheme.card(MocapUiTheme.ACCENT_BLUE, L10n.lang("bbsmocap.ui.card.library"));
+        MocapUiTheme.UICard libCard = MocapUiTheme.card(MocapUiTheme.ACCENT_AMBER, L10n.lang("bbsmocap.ui.card.library"));
         this.fileList = MocapUiTheme.stringList(this::onFilePicked);
         this.fileList.h(92);
 
         UIButton refreshBtn = MocapUiTheme.button(L10n.lang("bbsmocap.editor.refresh"), (b) -> this.refreshFileList());
         refreshBtn.h(19);
-        UIButton deleteFileBtn = MocapUiTheme.accentButton(L10n.lang("bbsmocap.editor.delete_file"), 0xFF7F1D1D, (b) -> this.deleteCurrentFile());
+        UIButton deleteFileBtn = MocapUiTheme.button(L10n.lang("bbsmocap.editor.delete_file"), (b) -> this.confirmDeleteCurrentFile());
         deleteFileBtn.h(19).tooltip(L10n.lang("bbsmocap.editor.delete_file_tip"), Direction.RIGHT);
         UIElement libBtnRow = UI.row(4, refreshBtn, deleteFileBtn);
         libBtnRow.h(19);
 
-        this.infoLabel = UI.label(L10n.lang("bbsmocap.editor.empty")).color(MocapUiTheme.ACCENT_BLUE);
-        this.infoLabel.h(14);
+        this.infoLabel = MocapUiTheme.label(L10n.lang("bbsmocap.editor.empty"), MocapUiTheme.TEXT_MUTED);
         libCard.add(this.fileList, libBtnRow, this.infoLabel);
 
         // Card 2: Playback & Trim
-        MocapUiTheme.UICard trimCard = MocapUiTheme.card(MocapUiTheme.ACCENT_EMERALD, L10n.lang("bbsmocap.ui.card.trim"));
-        this.playPauseBtn = MocapUiTheme.primaryButton(L10n.lang("bbsmocap.editor.play"), (b) -> this.togglePlay());
-        this.playPauseBtn.h(20);
-
-        this.loopToggle = MocapUiTheme.toggle(L10n.lang("bbsmocap.editor.loop"), true, (t) -> {});
-        this.loopToggle.h(20);
-        UIElement playRow = UI.row(4, this.playPauseBtn, this.loopToggle);
-        playRow.h(20);
+        MocapUiTheme.UICard trimCard = MocapUiTheme.card(MocapUiTheme.ACCENT_TEAL, L10n.lang("bbsmocap.ui.card.trim"));
+        this.playPauseBtn = MocapUiTheme.iconButton(Icons.PLAY, (b) -> this.togglePlay());
+        this.playPauseBtn.both(() -> this.playing ? Icons.PAUSE : Icons.PLAY);
+        this.playPauseBtn.relative(this.content).x(278).y(1.0F, -68).wh(22, 22);
+        this.playPauseBtn.tooltip(L10n.lang("bbsmocap.editor.play_tip"), Direction.TOP);
+        this.loopBtn = MocapUiTheme.iconButton(Icons.REFRESH, (b) -> {
+            this.looping = !this.looping;
+            b.active(this.looping);
+        });
+        this.loopBtn.active(true).relative(this.content).x(278).y(1.0F, -44).wh(22, 20);
+        this.loopBtn.tooltip(L10n.lang("bbsmocap.editor.loop"), Direction.TOP);
 
         this.inTrackpad = MocapUiTheme.trackpad((v) -> {});
         this.inTrackpad.integer().limit(0, 600000).setValue(0);
@@ -137,10 +146,10 @@ public class UIMocapEditorOverlayPanel extends UIOverlayPanel {
         UIButton shortenBtn = MocapUiTheme.button(L10n.lang("bbsmocap.editor.shorten"), (b) -> this.opShorten());
         shortenBtn.h(20).tooltip(L10n.lang("bbsmocap.editor.shorten_tip"), Direction.RIGHT);
 
-        trimCard.add(playRow, ioBtnRow, ioValRow, cutRow, shortenBtn);
+        trimCard.add(ioBtnRow, ioValRow, cutRow, shortenBtn);
 
         // Card 3: Transform & Cleanup
-        MocapUiTheme.UICard fxCard = MocapUiTheme.card(MocapUiTheme.ACCENT_VIOLET, L10n.lang("bbsmocap.ui.card.cleanup"));
+        MocapUiTheme.UICard fxCard = MocapUiTheme.card(MocapUiTheme.ACCENT_AMBER, L10n.lang("bbsmocap.ui.card.cleanup"));
         this.speedTrackpad = MocapUiTheme.trackpad((v) -> {});
         this.speedTrackpad.limit(0.2, 4.0).values(0.5, 1.0, 2.0).setValue(1.0);
         this.speedTrackpad.forcedLabel(L10n.lang("bbsmocap.editor.speed"));
@@ -158,11 +167,11 @@ public class UIMocapEditorOverlayPanel extends UIOverlayPanel {
         UIElement fxRow = UI.row(4, mirrorBtn, smoothBtn);
         fxRow.h(20);
 
-        UIButton undoBtn = MocapUiTheme.button(L10n.lang("bbsmocap.editor.undo"), (b) -> this.opUndo());
-        undoBtn.h(20);
-        UIButton redoBtn = MocapUiTheme.button(L10n.lang("bbsmocap.editor.redo"), (b) -> this.opRedo());
-        redoBtn.h(20);
-        UIElement historyRow = UI.row(4, undoBtn, redoBtn);
+        this.undoBtn = MocapUiTheme.button(L10n.lang("bbsmocap.editor.undo"), (b) -> this.opUndo());
+        this.undoBtn.h(20);
+        this.redoBtn = MocapUiTheme.button(L10n.lang("bbsmocap.editor.redo"), (b) -> this.opRedo());
+        this.redoBtn.h(20);
+        UIElement historyRow = UI.row(4, this.undoBtn, this.redoBtn);
         historyRow.h(20);
 
         fxCard.add(speedRow, fxRow, historyRow);
@@ -175,47 +184,53 @@ public class UIMocapEditorOverlayPanel extends UIOverlayPanel {
 
         UIButton saveBtn = MocapUiTheme.button(L10n.lang("bbsmocap.editor.save"), (b) -> this.saveClip());
         saveBtn.h(20);
-        UIButton bvhBtn = MocapUiTheme.accentButton(L10n.lang("bbsmocap.editor.export_bvh"), 0xFF78350F, (b) -> this.exportBvh());
+        UIButton bvhBtn = MocapUiTheme.button(L10n.lang("bbsmocap.editor.export_bvh"), (b) -> this.exportBvh());
         bvhBtn.h(20);
         UIElement saveRow = UI.row(4, saveBtn, bvhBtn);
         saveRow.h(20);
 
         this.insertAtCursorToggle = MocapUiTheme.toggle(L10n.lang("bbsmocap.editor.at_cursor"), true, (t) -> {});
-        this.insertAtCursorToggle.h(18);
+        this.insertAtCursorToggle.h(20);
         this.mergeRangeToggle = MocapUiTheme.toggle(L10n.lang("bbsmocap.editor.merge_range"), false, (t) -> {});
-        this.mergeRangeToggle.h(18);
+        this.mergeRangeToggle.h(20);
         this.perBoneToggle = MocapUiTheme.toggle(L10n.lang("bbsmocap.editor.per_bone"), false, (t) -> {});
-        this.perBoneToggle.h(18);
+        this.perBoneToggle.h(20);
         this.worldRootToggle = MocapUiTheme.toggle(L10n.lang("bbsmocap.editor.world_root"), false, (t) -> {});
-        this.worldRootToggle.h(18);
+        this.worldRootToggle.h(20);
 
         this.keyStepTrackpad = MocapUiTheme.trackpad((v) -> {});
         this.keyStepTrackpad.integer().limit(1, 6).values(1, 2, 4).setValue(1);
         this.keyStepTrackpad.forcedLabel(L10n.lang("bbsmocap.editor.key_step"));
         this.keyStepTrackpad.h(20);
 
-        UIButton applyActorBtn = MocapUiTheme.accentButton(L10n.lang("bbsmocap.editor.apply_pose"), 0xFFB45309, (b) -> this.applyToSceneActor());
+        UIButton applyActorBtn = MocapUiTheme.primaryButton(L10n.lang("bbsmocap.editor.apply_pose"), (b) -> this.applyToSceneActor());
         applyActorBtn.h(22);
 
-        this.statusLabel = UI.label(L10n.lang("bbsmocap.editor.ready")).color(MocapUiTheme.TEXT_SECONDARY);
-        this.statusLabel.h(16);
+        // Status bar pinned to the window: the result of an action is visible wherever the column is scrolled
+        this.statusLabel = MocapUiTheme.status(L10n.lang("bbsmocap.editor.ready"), MocapUiTheme.TEXT_SECONDARY);
+        this.statusLabel.relative(this.content).x(12).y(1.0F, -18).w(1.0F, -36).h(12);
 
         expCard.add(
             this.saveNameBox, saveRow,
             this.insertAtCursorToggle, this.mergeRangeToggle,
             this.perBoneToggle, this.worldRootToggle,
-            this.keyStepTrackpad, applyActorBtn, this.statusLabel
+            this.keyStepTrackpad, applyActorBtn
         );
+        this.clipControls.addAll(List.of(
+            deleteFileBtn, this.playPauseBtn, this.inTrackpad, this.outTrackpad, setInBtn, setOutBtn,
+            cutBtn, deleteSecBtn, shortenBtn, this.speedTrackpad, applySpeedBtn, mirrorBtn, smoothBtn,
+            saveBtn, bvhBtn, applyActorBtn
+        ));
 
         this.leftColumn.add(libCard, trimCard, fxCard, expCard);
 
         this.previewView = new UIMocapSkeletonView();
-        this.previewView.setEmptyMessage(L10n.lang("bbsmocap.editor.empty"));
+        this.previewView.setEmptyMessage(L10n.lang("bbsmocap.editor.empty"), L10n.lang("bbsmocap.editor.empty_hint"));
         this.previewView.setShowHudOverlay(false);
-        this.previewView.relative(this.content).xy(270, 10).w(1.0F, -280).h(1.0F, -70);
+        this.previewView.relative(this.content).xy(278, 10).w(1.0F, -288).h(1.0F, -84);
 
         this.timeline = new UIClipTimeline();
-        this.timeline.relative(this.content).x(270).y(1.0F, -54).w(1.0F, -280).h(44);
+        this.timeline.relative(this.content).x(304).y(1.0F, -68).w(1.0F, -314).h(44);
         this.timeline.setCallbacks(
             (ms) -> {
                 this.playheadMs = ms;
@@ -231,7 +246,10 @@ public class UIMocapEditorOverlayPanel extends UIOverlayPanel {
             }
         );
 
-        this.content.add(this.leftColumn, this.previewView, this.timeline);
+        this.content.add(
+            this.leftColumn, this.previewView, this.playPauseBtn, this.loopBtn, this.timeline, this.statusLabel
+        );
+        this.markContainer();
         this.refreshFileList();
     }
 
@@ -241,8 +259,7 @@ public class UIMocapEditorOverlayPanel extends UIOverlayPanel {
             this.currentFile = path;
             this.loadClip(loaded, path.getFileName().toString());
         } else {
-            this.statusLabel.label = L10n.lang("bbsmocap.setup.loadfail");
-            this.statusLabel.color(MocapUiTheme.ACCENT_CORAL);
+            this.statusLabel.set(L10n.lang("bbsmocap.setup.loadfail"), MocapUiTheme.TEXT_ERROR);
         }
     }
 
@@ -252,7 +269,6 @@ public class UIMocapEditorOverlayPanel extends UIOverlayPanel {
         this.redoStack.clear();
         this.playheadMs = 0L;
         this.playing = false;
-        this.playPauseBtn.label = L10n.lang("bbsmocap.editor.play");
         if (displayName != null && !displayName.isEmpty()) {
             this.saveNameBox.setText(displayName);
         }
@@ -300,10 +316,31 @@ public class UIMocapEditorOverlayPanel extends UIOverlayPanel {
         }
     }
 
+    @Override
+    protected void renderBackground(UIContext context) {
+        super.renderBackground(context);
+        MocapUiTheme.drawPanelBackdrop(context.batcher, this.content.area);
+    }
+
+    private void confirmDeleteCurrentFile() {
+        if (this.currentFile == null) {
+            this.statusLabel.set(L10n.lang("bbsmocap.editor.not_saved"), MocapUiTheme.ACCENT_AMBER);
+            return;
+        }
+        UIOverlay.addOverlay(this.getContext(), new UIConfirmOverlayPanel(
+            L10n.lang("bbsmocap.editor.delete_title"),
+            L10n.lang("bbsmocap.editor.delete_confirm").format(this.currentFile.getFileName().toString().replace(".mocap.json", "")),
+            (confirmed) -> {
+                if (confirmed) {
+                    this.deleteCurrentFile();
+                }
+            }
+        ), 280, 120);
+    }
+
     private void deleteCurrentFile() {
         if (this.currentFile == null || !Files.exists(this.currentFile)) {
-            this.statusLabel.label = L10n.lang("bbsmocap.editor.empty");
-            this.statusLabel.color(MocapUiTheme.ACCENT_AMBER);
+            this.statusLabel.set(L10n.lang("bbsmocap.editor.empty"), MocapUiTheme.ACCENT_AMBER);
             return;
         }
         try {
@@ -319,11 +356,9 @@ public class UIMocapEditorOverlayPanel extends UIOverlayPanel {
             this.syncTimelineBounds();
             this.updatePreviewPose();
             this.refreshFileList();
-            this.statusLabel.label = L10n.lang("bbsmocap.editor.deleted_file").format(deletedName);
-            this.statusLabel.color(MocapUiTheme.ACCENT_EMERALD);
+            this.statusLabel.set(L10n.lang("bbsmocap.editor.deleted_file").format(deletedName), MocapUiTheme.ACCENT_TEAL);
         } catch (IOException e) {
-            this.statusLabel.label = L10n.lang("bbsmocap.setup.savefail");
-            this.statusLabel.color(MocapUiTheme.ACCENT_CORAL);
+            this.statusLabel.set(L10n.lang("bbsmocap.editor.delete_fail"), MocapUiTheme.TEXT_ERROR);
         }
     }
 
@@ -335,12 +370,10 @@ public class UIMocapEditorOverlayPanel extends UIOverlayPanel {
             this.playheadMs = 0L;
             this.syncTimelineBounds();
             this.updatePreviewPose();
-            this.statusLabel.label = L10n.lang("bbsmocap.editor.cut_done");
-            this.statusLabel.color(MocapUiTheme.ACCENT_EMERALD);
+            this.statusLabel.set(L10n.lang("bbsmocap.editor.cut_done"), MocapUiTheme.ACCENT_TEAL);
         } else {
             this.undoStack.poll();
-            this.statusLabel.label = L10n.lang("bbsmocap.editor.invalid_range");
-            this.statusLabel.color(MocapUiTheme.ACCENT_AMBER);
+            this.statusLabel.set(L10n.lang("bbsmocap.editor.invalid_range"), MocapUiTheme.ACCENT_AMBER);
         }
     }
 
@@ -352,12 +385,10 @@ public class UIMocapEditorOverlayPanel extends UIOverlayPanel {
             this.playheadMs = Math.min(this.playheadMs, this.clip.getDurationMs());
             this.syncTimelineBounds();
             this.updatePreviewPose();
-            this.statusLabel.label = L10n.lang("bbsmocap.editor.delete_done");
-            this.statusLabel.color(MocapUiTheme.ACCENT_EMERALD);
+            this.statusLabel.set(L10n.lang("bbsmocap.editor.delete_done"), MocapUiTheme.ACCENT_TEAL);
         } else {
             this.undoStack.poll();
-            this.statusLabel.label = L10n.lang("bbsmocap.editor.invalid_range");
-            this.statusLabel.color(MocapUiTheme.ACCENT_AMBER);
+            this.statusLabel.set(L10n.lang("bbsmocap.editor.invalid_range"), MocapUiTheme.ACCENT_AMBER);
         }
     }
 
@@ -368,12 +399,10 @@ public class UIMocapEditorOverlayPanel extends UIOverlayPanel {
             this.playheadMs = Math.min(this.playheadMs, this.clip.getDurationMs());
             this.syncTimelineBounds();
             this.updatePreviewPose();
-            this.statusLabel.label = L10n.lang("bbsmocap.editor.shorten_done");
-            this.statusLabel.color(MocapUiTheme.ACCENT_EMERALD);
+            this.statusLabel.set(L10n.lang("bbsmocap.editor.shorten_done"), MocapUiTheme.ACCENT_TEAL);
         } else {
             this.undoStack.poll();
-            this.statusLabel.label = L10n.lang("bbsmocap.editor.invalid_range");
-            this.statusLabel.color(MocapUiTheme.ACCENT_AMBER);
+            this.statusLabel.set(L10n.lang("bbsmocap.editor.invalid_range"), MocapUiTheme.ACCENT_AMBER);
         }
     }
 
@@ -384,8 +413,7 @@ public class UIMocapEditorOverlayPanel extends UIOverlayPanel {
             this.playheadMs = Math.min(this.playheadMs, this.clip.getDurationMs());
             this.syncTimelineBounds();
             this.updatePreviewPose();
-            this.statusLabel.label = L10n.lang("bbsmocap.editor.speed_done").format(String.format(Locale.ROOT, "%.2fx", mult));
-            this.statusLabel.color(MocapUiTheme.ACCENT_EMERALD);
+            this.statusLabel.set(L10n.lang("bbsmocap.editor.speed_done").format(String.format(Locale.ROOT, "%.2fx", mult)), MocapUiTheme.ACCENT_TEAL);
         } else {
             this.undoStack.poll();
         }
@@ -398,8 +426,7 @@ public class UIMocapEditorOverlayPanel extends UIOverlayPanel {
         this.pushUndo();
         if (this.clip.mirrorLeftRight()) {
             this.updatePreviewPose();
-            this.statusLabel.label = L10n.lang("bbsmocap.editor.mirror_done");
-            this.statusLabel.color(MocapUiTheme.ACCENT_BLUE);
+            this.statusLabel.set(L10n.lang("bbsmocap.editor.mirror_done"), MocapUiTheme.ACCENT_AMBER);
         } else {
             this.undoStack.poll();
         }
@@ -412,8 +439,7 @@ public class UIMocapEditorOverlayPanel extends UIOverlayPanel {
         this.pushUndo();
         if (this.clip.smoothClip(2)) {
             this.updatePreviewPose();
-            this.statusLabel.label = L10n.lang("bbsmocap.editor.smooth_done");
-            this.statusLabel.color(MocapUiTheme.ACCENT_BLUE);
+            this.statusLabel.set(L10n.lang("bbsmocap.editor.smooth_done"), MocapUiTheme.ACCENT_AMBER);
         } else {
             this.undoStack.poll();
         }
@@ -429,8 +455,7 @@ public class UIMocapEditorOverlayPanel extends UIOverlayPanel {
             this.playheadMs = Math.min(this.playheadMs, this.clip.getDurationMs());
             this.syncTimelineBounds();
             this.updatePreviewPose();
-            this.statusLabel.label = L10n.lang("bbsmocap.editor.undone");
-            this.statusLabel.color(MocapUiTheme.ACCENT_BLUE);
+            this.statusLabel.set(L10n.lang("bbsmocap.editor.undone"), MocapUiTheme.ACCENT_AMBER);
         }
     }
 
@@ -444,14 +469,13 @@ public class UIMocapEditorOverlayPanel extends UIOverlayPanel {
             this.playheadMs = Math.min(this.playheadMs, this.clip.getDurationMs());
             this.syncTimelineBounds();
             this.updatePreviewPose();
-            this.statusLabel.label = L10n.lang("bbsmocap.editor.redone");
-            this.statusLabel.color(MocapUiTheme.ACCENT_BLUE);
+            this.statusLabel.set(L10n.lang("bbsmocap.editor.redone"), MocapUiTheme.ACCENT_AMBER);
         }
     }
 
     private void saveClip() {
         if (this.clip.isEmpty()) {
-            this.statusLabel.label = L10n.lang("bbsmocap.editor.empty");
+            this.statusLabel.set(L10n.lang("bbsmocap.editor.empty"), MocapUiTheme.ACCENT_AMBER);
             return;
         }
         String name = this.saveNameBox.getText().trim();
@@ -465,17 +489,15 @@ public class UIMocapEditorOverlayPanel extends UIOverlayPanel {
         if (this.clip.save(out)) {
             this.currentFile = out;
             this.refreshFileList();
-            this.statusLabel.label = L10n.lang("bbsmocap.setup.saved").format(out.getFileName().toString());
-            this.statusLabel.color(MocapUiTheme.ACCENT_EMERALD);
+            this.statusLabel.set(L10n.lang("bbsmocap.setup.saved").format(out.getFileName().toString()), MocapUiTheme.ACCENT_TEAL);
         } else {
-            this.statusLabel.label = L10n.lang("bbsmocap.setup.savefail");
-            this.statusLabel.color(MocapUiTheme.ACCENT_CORAL);
+            this.statusLabel.set(L10n.lang("bbsmocap.setup.savefail"), MocapUiTheme.TEXT_ERROR);
         }
     }
 
     private void exportBvh() {
         if (this.clip.isEmpty()) {
-            this.statusLabel.label = L10n.lang("bbsmocap.editor.empty");
+            this.statusLabel.set(L10n.lang("bbsmocap.editor.empty"), MocapUiTheme.ACCENT_AMBER);
             return;
         }
         String name = this.saveNameBox.getText().trim();
@@ -489,17 +511,15 @@ public class UIMocapEditorOverlayPanel extends UIOverlayPanel {
         Path dir = FabricLoader.getInstance().getConfigDir().resolve("bbsmocap").resolve("exports");
         Path out = dir.resolve(name);
         if (BvhExporter.export(this.clip, out)) {
-            this.statusLabel.label = L10n.lang("bbsmocap.editor.bvh_done").format(out.getFileName().toString());
-            this.statusLabel.color(MocapUiTheme.ACCENT_EMERALD);
+            this.statusLabel.set(L10n.lang("bbsmocap.editor.bvh_done").format(out.getFileName().toString()), MocapUiTheme.ACCENT_TEAL);
         } else {
-            this.statusLabel.label = L10n.lang("bbsmocap.setup.savefail");
-            this.statusLabel.color(MocapUiTheme.ACCENT_CORAL);
+            this.statusLabel.set(L10n.lang("bbsmocap.setup.savefail"), MocapUiTheme.TEXT_ERROR);
         }
     }
 
     private void applyToSceneActor() {
         if (this.clip.isEmpty()) {
-            this.statusLabel.label = L10n.lang("bbsmocap.editor.empty");
+            this.statusLabel.set(L10n.lang("bbsmocap.editor.empty"), MocapUiTheme.ACCENT_AMBER);
             return;
         }
         UIDashboard dashboard = BBSModClient.getDashboard();
@@ -508,8 +528,7 @@ public class UIMocapEditorOverlayPanel extends UIOverlayPanel {
         }
         UIFilmPanel filmPanel = dashboard.getPanel(UIFilmPanel.class);
         if (filmPanel == null || filmPanel.getData() == null) {
-            this.statusLabel.label = L10n.lang("bbsmocap.editor.nofilm");
-            this.statusLabel.color(MocapUiTheme.ACCENT_AMBER);
+            this.statusLabel.set(L10n.lang("bbsmocap.editor.nofilm"), MocapUiTheme.ACCENT_AMBER);
             return;
         }
 
@@ -533,8 +552,7 @@ public class UIMocapEditorOverlayPanel extends UIOverlayPanel {
                 step,
                 worldRoot
             );
-            this.statusLabel.label = L10n.lang("bbsmocap.editor.applied_keys_at").format(keys, startTick);
-            this.statusLabel.color(MocapUiTheme.ACCENT_EMERALD);
+            this.statusLabel.set(L10n.lang("bbsmocap.editor.applied_keys_at").format(keys, startTick), MocapUiTheme.ACCENT_TEAL);
         }
     }
 
@@ -544,7 +562,6 @@ public class UIMocapEditorOverlayPanel extends UIOverlayPanel {
         }
         this.playing = !this.playing;
         this.lastRenderMs = System.currentTimeMillis();
-        this.playPauseBtn.label = L10n.lang(this.playing ? "bbsmocap.editor.pause" : "bbsmocap.editor.play");
     }
 
     private void syncTimelineBounds() {
@@ -553,7 +570,9 @@ public class UIMocapEditorOverlayPanel extends UIOverlayPanel {
         this.outTrackpad.limit(0, Math.max(1, dur));
         this.inTrackpad.setValue(0);
         this.outTrackpad.setValue(dur);
-        this.infoLabel.label = IKey.raw(this.clip.getFrameCount() + " f | " + String.format(Locale.ROOT, "%.2fs", dur / 1000.0));
+        this.infoLabel.label = this.clip.isEmpty()
+            ? L10n.lang("bbsmocap.editor.empty")
+            : L10n.lang("bbsmocap.editor.info").format(this.clip.getFrameCount(), String.format(Locale.ROOT, "%.1f", dur / 1000.0));
         this.syncTimelineWidget();
     }
 
@@ -566,26 +585,31 @@ public class UIMocapEditorOverlayPanel extends UIOverlayPanel {
     }
 
     private void updatePreviewPose() {
-        MocapPose pose = this.clip.sampleAt(this.playheadMs);
+        MocapPose pose = this.clip.isEmpty() ? null : this.clip.sampleAt(this.playheadMs);
         this.previewView.setStandalonePose(pose);
         this.syncTimelineWidget();
     }
 
     @Override
     public void render(UIContext context) {
-        MocapUiTheme.drawPanelBackdrop(context.batcher, this.content.area);
+        boolean loaded = !this.clip.isEmpty();
+        for (UIElement control : this.clipControls) {
+            control.setEnabled(loaded);
+        }
+        this.undoBtn.setEnabled(!this.undoStack.isEmpty());
+        this.redoBtn.setEnabled(!this.redoStack.isEmpty());
+
         long now = System.currentTimeMillis();
         if (this.playing && !this.clip.isEmpty()) {
             long dt = this.lastRenderMs == 0L ? 0L : Math.min(100L, now - this.lastRenderMs);
             long dur = Math.max(1L, this.clip.getDurationMs());
             long next = this.playheadMs + dt;
             if (next > dur) {
-                if (this.loopToggle.getValue()) {
+                if (this.looping) {
                     next = next % (dur + 1L);
                 } else {
                     next = dur;
                     this.playing = false;
-                    this.playPauseBtn.label = L10n.lang("bbsmocap.editor.play");
                 }
             }
             this.playheadMs = next;
