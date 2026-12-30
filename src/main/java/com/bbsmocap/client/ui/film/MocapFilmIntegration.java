@@ -22,12 +22,12 @@ public final class MocapFilmIntegration {
     public static void onRegisterFilmInterface(RegisterFilmInterfaceEvent event) {
         event.register(() -> FilmInterface.DEFAULT.withPreviewIcons((filmPanel) -> {
             UIIcon recordIcon = new UIIcon(MocapIcons.MOCAP, (icon) ->
-                UIOverlay.addOverlay(filmPanel.getContext(), new UIMocapRecordOverlayPanel(), 0.80F, 0.80F)
+                UIOverlay.addOverlay(filmPanel.getContext(), new UIMocapRecordOverlayPanel(), 0.92F, 0.92F)
             );
             recordIcon.tooltip(L10n.lang("bbsmocap.record.title"));
 
             UIIcon editorIcon = new UIIcon(Icons.CUT, (icon) ->
-                UIOverlay.addOverlay(filmPanel.getContext(), new UIMocapEditorOverlayPanel(), 0.85F, 0.85F)
+                UIOverlay.addOverlay(filmPanel.getContext(), new UIMocapEditorOverlayPanel(), 0.92F, 0.92F)
             );
             editorIcon.tooltip(L10n.lang("bbsmocap.editor.title"));
 

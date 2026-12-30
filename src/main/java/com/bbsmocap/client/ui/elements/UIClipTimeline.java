@@ -3,6 +3,7 @@ package com.bbsmocap.client.ui.elements;
 import com.bbsmocap.common.data.MocapPose;
 import com.bbsmocap.common.recording.MocapClip;
 import mchorse.bbs_mod.graphics.window.Window;
+import mchorse.bbs_mod.l10n.L10n;
 import mchorse.bbs_mod.ui.framework.UIContext;
 import mchorse.bbs_mod.ui.framework.elements.UIElement;
 import mchorse.bbs_mod.ui.framework.elements.utils.Batcher2D;
@@ -105,12 +106,17 @@ public class UIClipTimeline extends UIElement {
         String curStr = MocapUiTheme.formatDuration(this.playheadMs) + " / " + MocapUiTheme.formatDuration(dur);
         b.text(curStr, tx0, a.y + 6, MocapUiTheme.TEXT_PRIMARY, false);
         if (dur > 0L) {
-            String rangeStr = "IN " + MocapUiTheme.formatDuration(this.inMs) + "   OUT " + MocapUiTheme.formatDuration(this.outMs);
+            String rangeStr = L10n.lang("bbsmocap.editor.range").format(
+                MocapUiTheme.formatDuration(this.inMs), MocapUiTheme.formatDuration(this.outMs)
+            ).get();
             int rw = b.getFont().getWidth(rangeStr);
-            int rightX = Math.max(tx0 + 110, tx1 - rw);
-            b.text(rangeStr, rightX, a.y + 6, MocapUiTheme.TEXT_SECONDARY, false);
+            int rightX = tx1 - rw;
+            // Too narrow: the amber markers and the Start/End fields already show the range
+            if (rightX >= tx0 + b.getFont().getWidth(curStr) + 10) {
+                b.text(rangeStr, rightX, a.y + 6, MocapUiTheme.TEXT_SECONDARY, false);
+            }
 
-            String hint = "Shift+Click: IN  |  Right-Click: OUT";
+            String hint = L10n.lang("bbsmocap.editor.timeline_hint").get();
             int cw = b.getFont().getWidth(curStr);
             int hw = b.getFont().getWidth(hint);
             int avail = rightX - (tx0 + cw + 20);
@@ -154,14 +160,14 @@ public class UIClipTimeline extends UIElement {
             b.box(inX, ty0 + 1, outX, ty0 + 2, 0xCCF59E0B);
         }
 
-        // In / Out markers (teal IN, amber OUT)
-        MocapUiTheme.drawRoundedBox(b, inX - 1.5f, ty0 - 1, 3, ty1 - ty0 + 2, 1.5f, MocapUiTheme.ACCENT_EMERALD);
+        // In / Out markers, both amber like the selected range; the playhead is the only white one
+        MocapUiTheme.drawRoundedBox(b, inX - 1.5f, ty0 - 1, 3, ty1 - ty0 + 2, 1.5f, MocapUiTheme.ACCENT_AMBER);
         MocapUiTheme.drawRoundedBox(b, outX - 1.5f, ty0 - 1, 3, ty1 - ty0 + 2, 1.5f, MocapUiTheme.ACCENT_AMBER);
 
         // Playhead cursor needle + cap
         float playRatio = Math.max(0.0f, Math.min(1.0f, this.playheadMs / (float) dur));
         int px = tx0 + Math.round(playRatio * tw);
-        b.box(px, ty0 - 2, px + 2, ty1 + 2, MocapUiTheme.ACCENT_AMBER);
+        b.box(px, ty0 - 2, px + 2, ty1 + 2, MocapUiTheme.TEXT_PRIMARY);
         MocapUiTheme.drawCircle(b, px + 1.0f, ty0 - 2.0f, 3.2f, MocapUiTheme.TEXT_PRIMARY);
     }
 

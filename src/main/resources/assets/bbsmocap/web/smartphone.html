@@ -1,8 +1,9 @@
 <!DOCTYPE html>
-<html lang="fr">
+<html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#1C1A17">
 <title>BBS Mocap Camera</title>
 <style>
   :root {
@@ -28,29 +29,32 @@
     overflow: hidden;
   }
   header {
-    padding: 10px 14px;
+    padding: calc(10px + env(safe-area-inset-top)) calc(14px + env(safe-area-inset-right)) 10px calc(14px + env(safe-area-inset-left));
     background: #1C1A17;
     border-bottom: 1px solid var(--border);
     display: flex;
     justify-content: space-between;
     align-items: center;
-    font-size: 14px;
+    gap: 12px;
+    font-size: 15px;
   }
-  .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; letter-spacing: 0.3px; }
-  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--amber); display: inline-block; }
+  .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; }
   #status {
     padding: 4px 10px;
     border-radius: 999px;
     background: #2C2925;
     border: 1px solid var(--border);
-    font-size: 12px;
+    font-size: 13px;
     font-weight: 600;
     color: var(--muted);
+    white-space: nowrap;
   }
-  #status.ok { background: rgba(20, 184, 166, 0.16); border-color: var(--teal); color: var(--teal); }
+  #status.ok { background: rgba(20, 184, 166, 0.16); border-color: var(--teal); color: #5EEAD4; }
+  #status.wait { background: rgba(245, 158, 11, 0.14); border-color: var(--amber-dark); color: #FBBF24; }
   #status.err { background: rgba(220, 38, 38, 0.18); border-color: var(--red); color: #FCA5A5; }
   main {
     flex: 1;
+    min-height: 0;
     position: relative;
     display: flex;
     align-items: center;
@@ -59,10 +63,9 @@
     background: #11100F;
   }
   video { width: 100%; height: 100%; object-fit: contain; }
-  /* Concept C viewfinder framing guide */
+  /* Framing guide, only shown over a live picture */
   .frame-guide {
     position: absolute;
-    inset: 10% 8%;
     pointer-events: none;
   }
   .corner {
@@ -80,112 +83,164 @@
     bottom: 12px;
     left: 50%;
     transform: translateX(-50%);
-    background: rgba(23, 22, 20, 0.78);
-    border: 1px solid var(--border);
-    color: var(--muted);
-    font-size: 11px;
-    padding: 4px 10px;
-    border-radius: 999px;
-    white-space: nowrap;
+    width: max-content;
+    max-width: calc(100% - 24px);
+    background: rgba(23, 22, 20, 0.86);
+    color: var(--text);
+    font-size: 13px;
+    padding: 6px 12px;
+    border-radius: 8px;
+    text-align: center;
   }
+  /* Before the camera is on, or when it cannot start */
+  #notice {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: safe center;
+    gap: 10px;
+    padding: 20px 24px;
+    overflow: auto;
+    text-align: center;
+    background: #11100F;
+  }
+  #notice h1 { margin: 0; font-size: 20px; line-height: 1.3; }
+  #notice p { margin: 0 0 8px; max-width: 34em; font-size: 15px; line-height: 1.5; color: var(--muted); }
+  #notice.err h1 { color: #FCA5A5; }
   footer {
-    padding: 10px 12px;
+    padding: 10px calc(12px + env(safe-area-inset-right)) calc(10px + env(safe-area-inset-bottom)) calc(12px + env(safe-area-inset-left));
     background: var(--panel);
     border-top: 1px solid var(--border);
-    display: flex;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
     gap: 8px;
-    align-items: center;
-    flex-wrap: wrap;
-    justify-content: space-between;
   }
-  .btn-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-  select {
+  button, select {
+    min-height: 44px;
+    min-width: 0;
+    padding: 8px 12px;
     background: #2C2925;
     color: var(--text);
     border: 1px solid #443F38;
-    padding: 8px 10px;
-    border-radius: 6px;
-    font-size: 13px;
-    font-weight: 600;
-  }
-  button {
-    background: #2C2925;
-    color: var(--text);
-    border: 1px solid #443F38;
-    padding: 9px 13px;
-    border-radius: 6px;
-    font-size: 13px;
-    font-weight: 600;
+    border-radius: 8px;
+    font: 600 15px system-ui, -apple-system, sans-serif;
     cursor: pointer;
+    touch-action: manipulation;
   }
-  button.primary { background: var(--amber-dark); border-color: var(--amber); color: #FFF; }
-  button.active { background: rgba(20, 184, 166, 0.2); border-color: var(--teal); color: var(--teal); }
-  #info { font-size: 12px; color: var(--muted); }
+  button:active { background: #38342F; }
+  :focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
+  button.primary { background: #A34A08; border-color: var(--amber-dark); padding: 8px 24px; min-height: 48px; }
+  button.active { background: #A34A08; border-color: var(--amber-dark); }
+  #info { grid-column: 1 / -1; font-size: 13px; color: var(--muted); text-align: center; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  [hidden] { display: none !important; }
+  @media (max-width: 359px) {
+    footer button, footer select { padding: 8px 6px; font-size: 14px; }
+  }
+  @media (orientation: landscape) and (max-height: 520px) {
+    header { padding-top: calc(6px + env(safe-area-inset-top)); padding-bottom: 6px; }
+    footer { grid-template-columns: repeat(4, auto) 1fr; align-items: center; padding-top: 6px; padding-bottom: calc(6px + env(safe-area-inset-bottom)); }
+    #info { grid-column: auto; text-align: right; }
+  }
 </style>
 </head>
 <body>
 <header>
-  <span class="brand"><span class="dot"></span>BBS Mocap LAN</span>
-  <span id="status">...</span>
+  <span class="brand">BBS Mocap</span>
+  <span id="status" role="status"></span>
 </header>
 <main>
   <video id="vid" autoplay playsinline muted></video>
-  <div class="frame-guide">
+  <div class="frame-guide" id="frameGuide" hidden>
     <div class="corner tl"></div><div class="corner tr"></div>
     <div class="corner bl"></div><div class="corner br"></div>
   </div>
-  <div id="guideText"></div>
-</main>
-<footer>
-  <div class="btn-row">
+  <div id="guideText" hidden></div>
+  <section id="notice">
+    <h1 id="noticeTitle"></h1>
+    <p id="noticeText"></p>
     <button id="startBtn" class="primary"></button>
-    <button id="flipBtn" style="display:none"></button>
-    <button id="pauseBtn" style="display:none"></button>
-    <select id="resSelect" aria-label="Resolution">
-      <option value="640x480">480p</option>
-      <option value="1280x720" selected>720p (HD)</option>
-      <option value="1920x1080">1080p (Full HD)</option>
-    </select>
-    <select id="qualSelect" aria-label="Quality">
-      <option value="0.68"></option>
-      <option value="0.78" selected></option>
-      <option value="0.90"></option>
-    </select>
-  </div>
+  </section>
+</main>
+<footer id="controls" hidden>
+  <button id="flipBtn"></button>
+  <button id="pauseBtn"></button>
+  <select id="resSelect">
+    <option value="640x480" selected>480p</option>
+    <option value="1280x720">720p</option>
+    <option value="1920x1080">1080p</option>
+  </select>
+  <select id="qualSelect">
+    <option value="0.68"></option>
+    <option value="0.78" selected></option>
+    <option value="0.90"></option>
+  </select>
   <span id="info"></span>
 </footer>
 <script>
 const isFr = (navigator.language || '').toLowerCase().startsWith('fr');
+document.documentElement.lang = isFr ? 'fr' : 'en';
 const T = isFr ? {
   connecting: 'Connexion...',
-  connected: 'Connecté',
-  disconnected: 'Déconnecté',
+  connected: 'Connecté au PC',
+  live: 'En direct',
+  reconnecting: 'Reconnexion...',
+  rescan: 'Rescannez le QR code',
+  startTitle: 'Filmez avec ce téléphone',
+  startText: "Posez-le à hauteur de taille, à 2 ou 3 mètres de vous. L'image est envoyée à votre PC par le Wi-Fi.",
   enableCam: 'Activer la caméra',
-  flip: 'Avant / Arrière',
+  retry: 'Réessayer',
+  flip: 'Changer de caméra',
   pause: 'Pause',
   resume: 'Reprendre',
-  ready: 'Prêt',
-  camActive: 'Caméra active',
+  waiting: 'En attente du PC',
+  sending: 'Envoi',
   paused: 'En pause',
-  guide: 'Gardez tête et pieds visibles dans le cadre',
-  qLow: 'Qualité Eco (68%)',
-  qMed: 'Qualité Fluide (78%)',
-  qHigh: 'Qualité Haute (90%)'
+  guide: 'Gardez la tête et les pieds dans le cadre',
+  resolution: 'Résolution',
+  quality: "Qualité d'image",
+  lens: 'Objectif',
+  qLow: 'Image légère',
+  qMed: 'Image standard',
+  qHigh: 'Image haute qualité',
+  errors: {
+    denied: ['Caméra non autorisée', "Autorisez la caméra pour cette page dans les réglages du navigateur, puis réessayez."],
+    missing: ['Aucune caméra trouvée', "Cet appareil n'a pas de caméra utilisable par le navigateur."],
+    busy: ['Caméra déjà utilisée', "Fermez les autres applications qui utilisent la caméra, puis réessayez."],
+    insecure: ['Connexion non sécurisée', "Le navigateur bloque la caméra sur cette adresse. Scannez de nouveau le QR code : l'adresse doit commencer par https://."],
+    other: ["La caméra n'a pas démarré", "Réessayez. Si le problème continue, choisissez une résolution plus basse ou rechargez la page."]
+  }
 } : {
   connecting: 'Connecting...',
-  connected: 'Connected',
-  disconnected: 'Disconnected',
-  enableCam: 'Enable Camera',
-  flip: 'Switch Camera',
+  connected: 'Connected to PC',
+  live: 'Live',
+  reconnecting: 'Reconnecting...',
+  rescan: 'Scan the QR code again',
+  startTitle: 'Film with this phone',
+  startText: 'Place it at waist height, 2 to 3 meters from you. The picture is sent to your PC over Wi-Fi.',
+  enableCam: 'Turn on camera',
+  retry: 'Try again',
+  flip: 'Switch camera',
   pause: 'Pause',
   resume: 'Resume',
-  ready: 'Ready',
-  camActive: 'Camera active',
+  waiting: 'Waiting for the PC',
+  sending: 'Sending',
   paused: 'Paused',
-  guide: 'Keep head and feet inside the frame',
-  qLow: 'Quality Eco (68%)',
-  qMed: 'Quality Smooth (78%)',
-  qHigh: 'Quality High (90%)'
+  guide: 'Keep your head and feet inside the frame',
+  resolution: 'Resolution',
+  quality: 'Picture quality',
+  lens: 'Lens',
+  qLow: 'Light picture',
+  qMed: 'Standard picture',
+  qHigh: 'High quality picture',
+  errors: {
+    denied: ['Camera not allowed', 'Allow the camera for this page in your browser settings, then try again.'],
+    missing: ['No camera found', 'This device has no camera the browser can use.'],
+    busy: ['Camera already in use', 'Close other apps that use the camera, then try again.'],
+    insecure: ['Connection not secure', 'The browser blocks the camera on this address. Scan the QR code again: the address must start with https://.'],
+    other: ['The camera did not start', 'Try again. If it keeps failing, choose a lower resolution or reload the page.']
+  }
 };
 
 const video = document.getElementById('vid');
@@ -197,15 +252,22 @@ const pauseBtn = document.getElementById('pauseBtn');
 const resSelect = document.getElementById('resSelect');
 const qualSelect = document.getElementById('qualSelect');
 const guideText = document.getElementById('guideText');
+const frameGuide = document.getElementById('frameGuide');
+const controls = document.getElementById('controls');
+const notice = document.getElementById('notice');
+const noticeTitle = document.getElementById('noticeTitle');
+const noticeText = document.getElementById('noticeText');
 
-statusEl.textContent = T.connecting;
+noticeTitle.textContent = T.startTitle;
+noticeText.textContent = T.startText;
 startBtn.textContent = T.enableCam;
 flipBtn.textContent = T.flip;
 pauseBtn.textContent = T.pause;
 qualSelect.options[0].textContent = T.qLow;
 qualSelect.options[1].textContent = T.qMed;
 qualSelect.options[2].textContent = T.qHigh;
-infoEl.textContent = T.ready;
+resSelect.setAttribute('aria-label', T.resolution);
+qualSelect.setAttribute('aria-label', T.quality);
 guideText.textContent = T.guide;
 
 let ws = null;
@@ -213,9 +275,10 @@ let stream = null;
 let track = null;
 let streaming = false;
 let localPaused = false;
-let targetFps = 25;
-let currentWidth = 1280;
-let currentHeight = 720;
+// Same defaults as the ones Mocap Config shows for a phone
+let targetFps = 30;
+let currentWidth = 640;
+let currentHeight = 480;
 let currentQuality = 0.78;
 let currentFacing = 'environment';
 let currentDeviceId = null;
@@ -229,23 +292,95 @@ let measuredFps = 0;
 const canvas = document.createElement('canvas');
 const ctx = canvas.getContext('2d');
 
-function setStatus(txt, cls) {
-  statusEl.textContent = txt;
-  statusEl.className = cls || '';
+// The guide follows the picture itself, not the black bands around it
+function placeGuide() {
+  const box = video.getBoundingClientRect();
+  if (!video.videoWidth || !box.width) return;
+  const scale = Math.min(box.width / video.videoWidth, box.height / video.videoHeight);
+  const w = video.videoWidth * scale * 0.9;
+  const h = video.videoHeight * scale * 0.9;
+  frameGuide.style.width = w + 'px';
+  frameGuide.style.height = h + 'px';
+  frameGuide.style.left = (box.width - w) / 2 + 'px';
+  frameGuide.style.top = (box.height - h) / 2 + 'px';
+}
+
+let everConnected = false;
+let failedTries = 0;
+
+// The pill only talks about the link with the PC; camera problems are explained in the middle of the screen
+function updateStatus() {
+  const open = ws && ws.readyState === 1;
+  if (!open) {
+    // The address changes each time the game starts, so retrying forever may never succeed
+    const lost = failedTries >= 4;
+    statusEl.textContent = lost ? T.rescan : (everConnected ? T.reconnecting : T.connecting);
+    statusEl.className = lost ? 'err' : 'wait';
+  } else {
+    const live = streaming && stream && !localPaused;
+    statusEl.textContent = live ? T.live : (localPaused ? T.paused : T.connected);
+    statusEl.className = localPaused ? 'wait' : 'ok';
+  }
 }
 
 function updateInfo() {
-  const state = localPaused ? T.paused : (streaming ? 'ON' : 'IDLE');
+  updateStatus();
+  const active = !!stream;
+  notice.hidden = active;
+  frameGuide.hidden = !active;
+  guideText.hidden = !active;
+  controls.hidden = !active;
+  if (!active) return;
+  placeGuide();
   const rw = video.videoWidth || currentWidth;
   const rh = video.videoHeight || currentHeight;
-  const fpsPart = streaming && !localPaused ? (' | ' + measuredFps + ' FPS') : '';
-  infoEl.textContent = state + ' | ' + rw + 'x' + rh + ' @ ' + Math.round(currentQuality * 100) + '%' + fpsPart;
+  const sending = streaming && ws && ws.readyState === 1;
+  const state = localPaused ? T.paused : (sending ? T.sending + ' ' + measuredFps + ' FPS' : T.waiting);
+  infoEl.textContent = state + ' \u00b7 ' + rw + ' \u00d7 ' + rh;
+}
+
+function showCameraError(e) {
+  const name = e && e.name;
+  let kind = 'other';
+  if (!window.isSecureContext || !navigator.mediaDevices) kind = 'insecure';
+  else if (name === 'NotAllowedError' || name === 'SecurityError') kind = 'denied';
+  else if (name === 'NotFoundError') kind = 'missing';
+  else if (name === 'NotReadableError' || name === 'AbortError') kind = 'busy';
+  notice.className = 'err';
+  noticeTitle.textContent = T.errors[kind][0];
+  noticeText.textContent = T.errors[kind][1];
+  startBtn.textContent = T.retry;
+  startBtn.hidden = kind === 'insecure';
+}
+
+// One camera request at a time: the PC and the buttons can both ask for one
+let cameraQueue = Promise.resolve(false);
+function requestCamera(onlyIfOff) {
+  cameraQueue = cameraQueue.then(async () => {
+    if (onlyIfOff && stream) return true;
+    try {
+      await openCamera();
+      return true;
+    } catch (e) {
+      stopCamera();
+      showCameraError(e);
+      return false;
+    } finally {
+      updateInfo();
+    }
+  });
+  return cameraQueue;
+}
+
+function stopCamera() {
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  stream = null;
+  track = null;
+  video.srcObject = null;
 }
 
 async function openCamera() {
-  if (stream) {
-    stream.getTracks().forEach(t => t.stop());
-  }
+  stopCamera();
   const videoConstraints = currentDeviceId
     ? { deviceId: { exact: currentDeviceId }, width: { ideal: currentWidth }, height: { ideal: currentHeight } }
     : { facingMode: { ideal: currentFacing }, width: { ideal: currentWidth }, height: { ideal: currentHeight } };
@@ -253,15 +388,23 @@ async function openCamera() {
   stream = await navigator.mediaDevices.getUserMedia({ video: videoConstraints, audio: false });
   video.srcObject = stream;
   track = stream.getVideoTracks()[0];
-  await sendCapabilities();
+  // Another app took the camera, or the permission was withdrawn
+  const opened = track;
+  opened.onended = () => {
+    if (track !== opened) return;
+    stopCamera();
+    showCameraError({ name: 'NotReadableError' });
+    updateInfo();
+  };
+  await sendCapabilities().catch(() => {});
 }
 
 async function sendCapabilities() {
-  if (!ws || ws.readyState !== 1) return;
+  if (!ws || ws.readyState !== 1 || !navigator.mediaDevices) return;
   const devices = await navigator.mediaDevices.enumerateDevices();
   const lenses = devices.filter(d => d.kind === 'videoinput').map((d, i) => ({
     id: d.deviceId,
-    label: d.label || ('Lens ' + (i + 1))
+    label: d.label || (T.lens + ' ' + (i + 1))
   }));
   const caps = track && track.getCapabilities ? track.getCapabilities() : {};
   const settings = track && track.getSettings ? track.getSettings() : {};
@@ -279,15 +422,18 @@ async function sendCapabilities() {
 
 function connectWs() {
   const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
-  ws = new WebSocket(proto + location.host + '/ws');
+  ws = new WebSocket(proto + location.host + '/ws' + location.search);
   ws.binaryType = 'arraybuffer';
   ws.onopen = async () => {
-    setStatus(T.connected, 'ok');
+    everConnected = true;
+    failedTries = 0;
+    updateInfo();
     await sendCapabilities();
   };
   ws.onclose = () => {
-    setStatus(T.disconnected, 'err');
+    failedTries++;
     streaming = false;
+    updateInfo();
     setTimeout(connectWs, 2000);
   };
   ws.onmessage = async (ev) => {
@@ -295,7 +441,7 @@ function connectWs() {
       const msg = JSON.parse(ev.data);
       if (msg.cmd === 'startStream') {
         streaming = true;
-        if (!stream) await openCamera();
+        if (!stream) await requestCamera(true);
       } else if (msg.cmd === 'stopStream') {
         streaming = false;
       } else if (msg.cmd === 'setZoom' && track) {
@@ -307,20 +453,34 @@ function connectWs() {
       } else if (msg.cmd === 'setFacing') {
         currentDeviceId = null;
         currentFacing = msg.facing || 'environment';
-        await openCamera();
+        if (stream) await requestCamera();
       } else if (msg.cmd === 'setLens') {
         currentDeviceId = msg.deviceId || null;
-        await openCamera();
+        if (stream) await requestCamera();
       } else if (msg.cmd === 'setResolution') {
-        currentWidth = msg.width || 640;
-        currentHeight = msg.height || 480;
-        await openCamera();
+        const width = msg.width || 640;
+        const height = msg.height || 480;
+        // Sent at each connection: only restart the camera for a real change
+        const changed = width !== currentWidth || height !== currentHeight;
+        currentWidth = width;
+        currentHeight = height;
+        syncResolution();
+        if (changed && stream) await requestCamera();
       } else if (msg.cmd === 'setFps') {
-        targetFps = Math.max(5, Math.min(60, msg.fps || 25));
+        targetFps = Math.max(5, Math.min(60, msg.fps || 30));
       }
       updateInfo();
     } catch (_) {}
   };
+}
+
+// The PC can ask for a size that is not in the list: show it instead of a wrong value
+function syncResolution() {
+  const value = currentWidth + 'x' + currentHeight;
+  if (![...resSelect.options].some(o => o.value === value)) {
+    resSelect.add(new Option(currentWidth + ' \u00d7 ' + currentHeight, value));
+  }
+  resSelect.value = value;
 }
 
 let lastSent = 0;
@@ -368,25 +528,15 @@ function pumpFrame(now) {
 }
 
 startBtn.onclick = async () => {
-  try {
-    await openCamera();
-    startBtn.style.display = 'none';
-    flipBtn.style.display = '';
-    pauseBtn.style.display = '';
-    infoEl.textContent = T.camActive;
-  } catch (e) {
-    setStatus(e.message || 'Camera Error', 'err');
-  }
+  startBtn.disabled = true;
+  await requestCamera();
+  startBtn.disabled = false;
 };
 
 flipBtn.onclick = async () => {
-  try {
-    currentDeviceId = null;
-    currentFacing = currentFacing === 'environment' ? 'user' : 'environment';
-    await openCamera();
-  } catch (e) {
-    setStatus(e.message || 'Switch Error', 'err');
-  }
+  currentDeviceId = null;
+  currentFacing = currentFacing === 'environment' ? 'user' : 'environment';
+  await requestCamera();
 };
 
 pauseBtn.onclick = () => {
@@ -398,15 +548,9 @@ pauseBtn.onclick = () => {
 
 resSelect.onchange = async () => {
   const parts = resSelect.value.split('x');
-  currentWidth = parseInt(parts[0], 10) || 1280;
-  currentHeight = parseInt(parts[1], 10) || 720;
-  if (stream) {
-    try {
-      await openCamera();
-    } catch (e) {
-      setStatus(e.message || 'Resolution Error', 'err');
-    }
-  }
+  currentWidth = parseInt(parts[0], 10) || 640;
+  currentHeight = parseInt(parts[1], 10) || 480;
+  if (stream) await requestCamera();
   updateInfo();
 };
 
@@ -415,6 +559,11 @@ qualSelect.onchange = () => {
   updateInfo();
 };
 
+video.onloadedmetadata = updateInfo;
+video.onresize = placeGuide;
+window.addEventListener('resize', placeGuide);
+if (!window.isSecureContext || !navigator.mediaDevices) showCameraError();
+updateInfo();
 connectWs();
 requestAnimationFrame(pumpFrame);
 </script>

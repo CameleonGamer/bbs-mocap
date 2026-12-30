@@ -7,9 +7,11 @@ import com.bbsmocap.common.devices.MocapDevice;
 import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.platform.TextureUtil;
 import mchorse.bbs_mod.l10n.L10n;
+import mchorse.bbs_mod.l10n.keys.IKey;
 import mchorse.bbs_mod.ui.framework.UIContext;
 import mchorse.bbs_mod.ui.framework.elements.UIElement;
 import mchorse.bbs_mod.ui.framework.elements.utils.Batcher2D;
+import mchorse.bbs_mod.ui.framework.elements.utils.FontRenderer;
 import mchorse.bbs_mod.ui.utils.Area;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
@@ -17,6 +19,7 @@ import org.lwjgl.opengl.GL13;
 import org.lwjgl.system.MemoryUtil;
 
 import java.nio.ByteBuffer;
+import java.util.List;
 import java.util.Locale;
 
 /**
@@ -37,25 +40,30 @@ public class UIMocapSkeletonView extends UIElement {
     private static final int COLOR_BONE = 0xFFF5F2EC;
     private static final int COLOR_BONE_SHADOW = 0xBB14120F;
     private static final int COLOR_JOINT = MocapUiTheme.ACCENT_AMBER;
-    private static final int COLOR_JOINT_MID = MocapUiTheme.ACCENT_CYAN;
-    private static final int COLOR_JOINT_LOST = MocapUiTheme.ACCENT_CORAL;
+    private static final int COLOR_JOINT_MID = MocapUiTheme.ACCENT_TEAL;
+    private static final int COLOR_JOINT_LOST = MocapUiTheme.ACCENT_RED;
     private static final int COLOR_FRAME_LOST = 0xFFDC2626;
     private static final int COLOR_WARN_BG = 0xE63B2507;
 
     private MocapDevice device;
     private MocapPose standalonePose;
-    private mchorse.bbs_mod.l10n.keys.IKey emptyMessage;
+    private IKey emptyMessage;
+    private IKey emptyHint;
     private boolean showHudOverlay = true;
     private boolean recordingActive;
     private long recordingDurationMs;
 
     private int primaryTexId;
     private int primaryVersion = -1;
+    /** The texture holds a picture of the current connection. */
+    private boolean primaryReady;
     private final byte[] primaryBytes = new byte[MocapDevice.PREVIEW_WIDTH * MocapDevice.PREVIEW_HEIGHT * 4];
     private ByteBuffer primaryDirect;
 
     private int secondaryTexId;
     private int secondaryVersion = -1;
+    /** The texture holds a picture of the current connection. */
+    private boolean secondaryReady;
     private final byte[] secondaryBytes = new byte[MocapDevice.PREVIEW_WIDTH * MocapDevice.PREVIEW_HEIGHT * 4];
     private ByteBuffer secondaryDirect;
 
@@ -64,15 +72,26 @@ public class UIMocapSkeletonView extends UIElement {
             this.device = device;
             this.primaryVersion = -1;
             this.secondaryVersion = -1;
+            this.primaryReady = false;
+            this.secondaryReady = false;
         }
+    }
+
+    /** After a disconnection, wait for a new picture instead of showing the last one again. */
+    private void forgetPictures() {
+        this.primaryVersion = this.device.getPrimaryPreviewVersion();
+        this.secondaryVersion = this.device.getSecondaryPreviewVersion();
+        this.primaryReady = false;
+        this.secondaryReady = false;
     }
 
     public void setStandalonePose(MocapPose pose) {
         this.standalonePose = pose;
     }
 
-    public void setEmptyMessage(mchorse.bbs_mod.l10n.keys.IKey emptyMessage) {
+    public void setEmptyMessage(IKey emptyMessage, IKey emptyHint) {
         this.emptyMessage = emptyMessage;
+        this.emptyHint = emptyHint;
     }
 
     public void setShowHudOverlay(boolean showHudOverlay) {
@@ -106,6 +125,8 @@ public class UIMocapSkeletonView extends UIElement {
         }
         this.primaryVersion = -1;
         this.secondaryVersion = -1;
+        this.primaryReady = false;
+        this.secondaryReady = false;
     }
 
     @Override
@@ -127,17 +148,19 @@ public class UIMocapSkeletonView extends UIElement {
         if (this.device == null) {
             this.renderStageGrid(batcher, area);
             this.renderCornerBrackets(batcher, area, 0xFF4A443D);
-            String msg = this.emptyMessage != null
-                ? this.emptyMessage.get()
-                : L10n.lang("bbsmocap.setup.nodevice").get();
-            int tw = batcher.getFont().getWidth(msg);
-            int tx = Math.round(area.x + (area.w - tw) / 2f);
-            if (area.h >= 90) {
-                MocapUiTheme.drawWatermarkLogo(batcher, area.mx(), area.my() - 18, 44, 0x36FFFFFF);
-                batcher.text(msg, tx, area.my() + 14, MocapUiTheme.TEXT_MUTED, false);
-            } else {
-                batcher.text(msg, tx, Math.round(area.y + area.h / 2f - 4f), MocapUiTheme.TEXT_MUTED, false);
-            }
+            this.renderStageMessage(
+                batcher, area,
+                this.emptyMessage != null ? this.emptyMessage : L10n.lang("bbsmocap.setup.nodevice"),
+                this.emptyHint != null ? this.emptyHint : L10n.lang("bbsmocap.view.nodevice_hint"),
+                MocapUiTheme.TEXT_PRIMARY, -1.0f
+            );
+            MocapUiTheme.drawRoundedOutline(batcher, area.x, area.y, area.w, area.h, 5.0f, MocapUiTheme.CARD_BORDER);
+            return;
+        }
+
+        if (!this.device.isConnected()) {
+            this.forgetPictures();
+            this.renderIdleDevice(batcher, area);
             MocapUiTheme.drawRoundedOutline(batcher, area.x, area.y, area.w, area.h, 5.0f, MocapUiTheme.CARD_BORDER);
             return;
         }
@@ -177,8 +200,8 @@ public class UIMocapSkeletonView extends UIElement {
             batcher.outline(depthArea.x, depthArea.y, depthArea.ex(), depthArea.ey(), MocapUiTheme.CARD_BORDER);
             this.renderCornerBrackets(batcher, rgbArea, 0xBBF59E0B);
             this.renderCornerBrackets(batcher, depthArea, 0x8814B8A6);
-            MocapUiTheme.drawDotPill(batcher, rgbArea.x + 8, rgbArea.y + 8, "RGB STAGE", MocapUiTheme.ACCENT_AMBER);
-            MocapUiTheme.drawDotPill(batcher, depthArea.x + 8, depthArea.y + 8, "DEPTH", MocapUiTheme.ACCENT_CYAN);
+            MocapUiTheme.drawDotPill(batcher, rgbArea.x + 8, rgbArea.y + 8, L10n.lang("bbsmocap.view.rgb").get(), MocapUiTheme.ACCENT_AMBER);
+            MocapUiTheme.drawDotPill(batcher, depthArea.x + 8, depthArea.y + 8, L10n.lang("bbsmocap.view.depth").get(), MocapUiTheme.ACCENT_TEAL);
         } else {
             Area fit = fitAspect(area.x, area.y, area.w, area.h, this.device.getPreviewAspect());
             batcher.box(fit.x, fit.y, fit.ex(), fit.ey(), COLOR_PANEL);
@@ -197,6 +220,70 @@ public class UIMocapSkeletonView extends UIElement {
         }
         this.renderEnvironmentBanner(batcher, area);
         MocapUiTheme.drawRoundedOutline(batcher, area.x, area.y, area.w, area.h, 5.0f, MocapUiTheme.CARD_BORDER);
+    }
+
+    /** Says what is going on (and what to do) instead of showing a stale or empty picture. */
+    private void renderIdleDevice(Batcher2D batcher, Area area) {
+        this.renderStageGrid(batcher, area);
+        this.renderCornerBrackets(batcher, area, 0xFF4A443D);
+
+        MocapDevice.DeviceStatus status = this.device.getStatus();
+        if (status == MocapDevice.DeviceStatus.ERROR) {
+            String error = this.device.getErrorMessage();
+            this.renderStageMessage(
+                batcher, area, L10n.lang("bbsmocap.view.error"),
+                error == null || error.isBlank() ? L10n.lang("bbsmocap.setup.error_unknown") : IKey.raw(error),
+                MocapUiTheme.TEXT_ERROR, -1.0f
+            );
+        } else if (this.device.isDownloadingModel()) {
+            float progress = this.device.getModelDownloadProgress();
+            this.renderStageMessage(
+                batcher, area,
+                L10n.lang("bbsmocap.setup.downloading").format(Math.round(progress * 100)),
+                L10n.lang("bbsmocap.view.downloading_hint"),
+                MocapUiTheme.ACCENT_AMBER, progress
+            );
+        } else if (status == MocapDevice.DeviceStatus.CONNECTING) {
+            this.renderStageMessage(
+                batcher, area, L10n.lang("bbsmocap.setup.connecting"), null, MocapUiTheme.ACCENT_AMBER, -1.0f
+            );
+        } else {
+            this.renderStageMessage(
+                batcher, area, IKey.raw(this.device.getDeviceName()), L10n.lang("bbsmocap.view.disconnected_hint"),
+                MocapUiTheme.TEXT_PRIMARY, -1.0f
+            );
+        }
+    }
+
+    private void renderStageMessage(Batcher2D batcher, Area area, IKey title, IKey hint, int titleColor, float progress) {
+        FontRenderer font = batcher.getFont();
+        int width = Math.min(260, area.w - 24);
+        if (width < 40) {
+            return;
+        }
+        List<String> titleLines = font.wrap(title.get(), width);
+        List<String> hintLines = hint == null ? List.of() : font.wrap(hint.get(), width);
+        int textH = (titleLines.size() + hintLines.size()) * 11 + (hintLines.isEmpty() ? 0 : 4) + (progress >= 0.0f ? 14 : 0);
+        boolean logo = area.h >= textH + 74;
+        int y = area.my() - (textH + (logo ? 54 : 0)) / 2;
+
+        if (logo) {
+            MocapUiTheme.drawWatermarkLogo(batcher, area.mx(), y + 22, 44, 0x50FFFFFF);
+            y += 54;
+        }
+        for (String line : titleLines) {
+            batcher.text(line, area.mx() - font.getWidth(line) / 2, y, titleColor, false);
+            y += 11;
+        }
+        y += 4;
+        for (String line : hintLines) {
+            batcher.text(line, area.mx() - font.getWidth(line) / 2, y, MocapUiTheme.TEXT_MUTED, false);
+            y += 11;
+        }
+        if (progress >= 0.0f) {
+            int barW = Math.min(180, width);
+            MocapUiTheme.drawProgressBar(batcher, area.mx() - barW / 2, y + 4, barW, 6, progress, MocapUiTheme.ACCENT_AMBER);
+        }
     }
 
     private void renderStageGrid(Batcher2D batcher, Area area) {
@@ -231,27 +318,29 @@ public class UIMocapSkeletonView extends UIElement {
         if (this.device == null || area.w < 120 || area.h < 80) {
             return;
         }
-        int bottomY = area.ey() - 20;
+        int bottomY = area.ey() - 23;
         int cursorX = area.x + 8;
 
         if (this.recordingActive) {
             boolean blink = (System.currentTimeMillis() / 500L) % 2L == 0L;
-            String recTxt = (blink ? "* REC " : "  REC ") + MocapUiTheme.formatDuration(this.recordingDurationMs);
-            cursorX += MocapUiTheme.drawStatusPill(
-                batcher, cursorX, bottomY, recTxt, 0xFFFFE4E6, 0xDD7F1D1D, MocapUiTheme.ACCENT_CORAL
+            cursorX += MocapUiTheme.drawDotPill(
+                batcher, cursorX, bottomY, "REC " + MocapUiTheme.formatDuration(this.recordingDurationMs),
+                blink ? 0xFFFECACA : 0xFF7F1D1D, MocapUiTheme.RECORD_FILL, MocapUiTheme.TEXT_ERROR
             ) + 6;
         } else if (this.device.isStreaming()) {
             cursorX += MocapUiTheme.drawDotPill(
-                batcher, cursorX, bottomY, "LIVE " + this.device.getFPS() + " FPS", MocapUiTheme.ACCENT_EMERALD
+                batcher, cursorX, bottomY, L10n.lang("bbsmocap.view.live").format(this.device.getFPS()).get(), MocapUiTheme.ACCENT_TEAL
             ) + 6;
         } else if (this.device.isConnected()) {
             cursorX += MocapUiTheme.drawDotPill(
-                batcher, cursorX, bottomY, "READY", MocapUiTheme.ACCENT_BLUE
+                batcher, cursorX, bottomY, L10n.lang("bbsmocap.view.ready").get(), MocapUiTheme.ACCENT_AMBER
             ) + 6;
         }
 
-        String engine = this.device.getActiveAiEngineName();
-        if (engine != null && !engine.isEmpty() && area.w >= 210) {
+        // The test device plays an animation, no engine is running
+        String engine = this.device.getCategory() == MocapDevice.DeviceCategory.VIRTUAL ? null : this.device.getActiveAiEngineName();
+        int engineW = engine == null ? 0 : batcher.getFont().getWidth(engine) + 14;
+        if (engine != null && !engine.isEmpty() && cursorX + engineW < area.ex() - 64) {
             MocapUiTheme.drawStatusPill(
                 batcher, cursorX, bottomY, engine,
                 MocapUiTheme.TEXT_SECONDARY, 0xDE211F1C, MocapUiTheme.CARD_BORDER_LIGHT
@@ -260,7 +349,7 @@ public class UIMocapSkeletonView extends UIElement {
 
         if (this.device.isStreaming()) {
             int qPct = Math.max(0, Math.min(100, Math.round(this.device.getTrackingQuality())));
-            int qColor = qPct >= 70 ? MocapUiTheme.ACCENT_EMERALD : (qPct >= 45 ? MocapUiTheme.ACCENT_AMBER : MocapUiTheme.ACCENT_CORAL);
+            int qColor = qPct >= 70 ? MocapUiTheme.ACCENT_TEAL : (qPct >= 45 ? MocapUiTheme.ACCENT_AMBER : MocapUiTheme.ACCENT_RED);
             String qTxt = qPct + "%";
             int qw = batcher.getFont().getWidth(qTxt) + 22;
             MocapUiTheme.drawDotPill(batcher, area.ex() - qw - 8, bottomY, qTxt, qColor);
@@ -284,7 +373,7 @@ public class UIMocapSkeletonView extends UIElement {
             float prog = this.device.getEnvironmentCaptureProgress();
             int pct = Math.max(0, Math.min(100, Math.round(prog * 100.0f)));
             String banner = L10n.lang("bbsmocap.config.envcapturing_pct").format(pct).get();
-            drawBannerWithBar(batcher, area, banner, prog, 0xEB181D26, MocapUiTheme.ACCENT_BLUE, MocapUiTheme.ACCENT_BLUE);
+            drawBannerWithBar(batcher, area, banner, prog, 0xEB181D26, MocapUiTheme.ACCENT_AMBER, MocapUiTheme.ACCENT_AMBER);
             return;
         }
 
@@ -297,25 +386,35 @@ public class UIMocapSkeletonView extends UIElement {
         long completedAgo = System.currentTimeMillis() - this.device.getEnvironmentCompletedAtMs();
         if (this.device.getEnvironmentCompletedAtMs() > 0L && completedAgo >= 0L && completedAgo < 4000L) {
             String done = L10n.lang("bbsmocap.config.envdone").get();
-            drawBannerWithBar(batcher, area, done, 1.0f, 0xEB16231B, MocapUiTheme.ACCENT_EMERALD, MocapUiTheme.ACCENT_EMERALD);
+            drawBannerWithBar(batcher, area, done, 1.0f, 0xEB16231B, MocapUiTheme.ACCENT_TEAL, MocapUiTheme.ACCENT_TEAL);
         }
     }
 
     private static void drawBannerWithBar(
         Batcher2D batcher, Area area, String text, float progress, int bgColor, int textColor, int barColor
     ) {
-        int tw = batcher.getFont().getWidth(text);
-        int boxW = Math.max(tw + 26, Math.min(area.w - 20, 276));
+        FontRenderer font = batcher.getFont();
+        int maxW = Math.max(40, Math.min(area.w - 20, 300));
+        List<String> lines = font.wrap(text, maxW - 20);
+        int tw = 0;
+        for (String line : lines) {
+            tw = Math.max(tw, font.getWidth(line));
+        }
+        int boxW = progress >= 0.0f ? maxW : Math.min(maxW, tw + 20);
         int bx = Math.round(area.x + (area.w - boxW) / 2f);
         int by = area.y + 10;
-        int tx = Math.round(bx + (boxW - tw) / 2f);
-        int boxH = progress >= 0.0f ? 28 : 20;
+        int textH = lines.size() * 11 - 2;
+        int boxH = textH + (progress >= 0.0f ? 21 : 11);
 
         MocapUiTheme.drawRoundedBox(batcher, bx, by, boxW, boxH, 5.0f, bgColor);
         MocapUiTheme.drawRoundedOutline(batcher, bx, by, boxW, boxH, 5.0f, MocapUiTheme.CARD_BORDER_LIGHT);
-        batcher.text(text, tx, by + 5, textColor, false);
+        int ty = by + 6;
+        for (String line : lines) {
+            batcher.text(line, bx + (boxW - font.getWidth(line)) / 2, ty, textColor, false);
+            ty += 11;
+        }
         if (progress >= 0.0f) {
-            MocapUiTheme.drawProgressBar(batcher, bx + 8, by + 17, boxW - 16, 5, progress, barColor);
+            MocapUiTheme.drawProgressBar(batcher, bx + 8, by + textH + 10, boxW - 16, 5, progress, barColor);
         }
     }
 
@@ -328,10 +427,10 @@ public class UIMocapSkeletonView extends UIElement {
                 int endX = Math.min(x + w - pad, segX + 8);
                 MocapUiTheme.drawLine(batcher, segX, fy, endX, fy, 1.5f, 0xCC14B8A6);
             }
-            String floorTag = String.format(Locale.ROOT, "FLOOR OK %.1f deg", pose.getCameraTiltDeg());
+            String floorTag = L10n.lang("bbsmocap.view.floor").format(String.format(Locale.ROOT, "%.1f", pose.getCameraTiltDeg())).get();
             MocapUiTheme.drawStatusPill(
                 batcher, x + pad, Math.round(fy - 16f), floorTag,
-                MocapUiTheme.ACCENT_EMERALD, 0xCC0D2421, MocapUiTheme.ACCENT_EMERALD_DIM
+                MocapUiTheme.ACCENT_TEAL, 0xCC0D2421, MocapUiTheme.ACCENT_TEAL_DIM
             );
         }
 
@@ -402,8 +501,9 @@ public class UIMocapSkeletonView extends UIElement {
         if (ver != this.primaryVersion && this.device.getPrimaryPreviewBytes(this.primaryBytes)) {
             this.primaryTexId = this.uploadRgba(this.primaryTexId, this.primaryBytes, true);
             this.primaryVersion = ver;
+            this.primaryReady = true;
         }
-        if (this.primaryTexId > 0) {
+        if (this.primaryReady && this.primaryTexId > 0) {
             batcher.texturedBox(
                 this.primaryTexId,
                 0xFFFFFFFF,
@@ -426,8 +526,9 @@ public class UIMocapSkeletonView extends UIElement {
         if (ver != this.secondaryVersion && this.device.getSecondaryPreviewBytes(this.secondaryBytes)) {
             this.secondaryTexId = this.uploadRgba(this.secondaryTexId, this.secondaryBytes, false);
             this.secondaryVersion = ver;
+            this.secondaryReady = true;
         }
-        if (this.secondaryTexId > 0) {
+        if (this.secondaryReady && this.secondaryTexId > 0) {
             batcher.texturedBox(
                 this.secondaryTexId,
                 0xFFFFFFFF,

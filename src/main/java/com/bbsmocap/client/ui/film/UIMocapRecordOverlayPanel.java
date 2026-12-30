@@ -25,16 +25,19 @@ import mchorse.bbs_mod.ui.framework.elements.buttons.UIButton;
 import mchorse.bbs_mod.ui.framework.elements.buttons.UIToggle;
 import mchorse.bbs_mod.ui.framework.elements.input.UITrackpad;
 import mchorse.bbs_mod.ui.framework.elements.input.text.UITextbox;
+import mchorse.bbs_mod.ui.framework.elements.overlay.UIConfirmOverlayPanel;
 import mchorse.bbs_mod.ui.framework.elements.overlay.UIOverlay;
 import mchorse.bbs_mod.ui.framework.elements.overlay.UIOverlayPanel;
 import mchorse.bbs_mod.ui.framework.elements.utils.UILabel;
-import mchorse.bbs_mod.ui.utils.Area;
 import mchorse.bbs_mod.ui.utils.UI;
+import mchorse.bbs_mod.utils.Direction;
 import net.fabricmc.loader.api.FabricLoader;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.Locale;
 
 /**
@@ -42,12 +45,16 @@ import java.util.Locale;
  */
 public class UIMocapRecordOverlayPanel extends UIOverlayPanel {
 
+    /** Height of the record button strip at the bottom of the window. */
+    private static final int RECORD_BAR = 34;
+
     private final MocapDeviceManager manager = MocapDeviceManager.getInstance();
     private final MocapRecorder recorder = MocapRecorder.getInstance();
 
     private final UIScrollView leftColumn;
-    private final UILabel deviceLabel;
-    private final UILabel statusLabel;
+    private final MocapUiTheme.StatusLabel deviceLabel;
+    private final MocapUiTheme.StatusLabel statusLabel;
+    private final MocapUiTheme.DesktopButton envBtn;
     private final UIButton zeroBtn;
 
     private final UITextbox fileNameBox;
@@ -72,38 +79,37 @@ public class UIMocapRecordOverlayPanel extends UIOverlayPanel {
     private boolean countdownActive;
     private boolean startedFilmPlayback;
     private Path lastSavedFile;
+    private boolean showingResult;
 
     public UIMocapRecordOverlayPanel() {
         super(L10n.lang("bbsmocap.record.title"));
 
-        this.leftColumn = new UIScrollView();
-        this.leftColumn.relative(this.content).xy(10, 10).w(268).h(1.0F, -20);
-        this.leftColumn.column(8).vertical().stretch().scroll();
+        this.leftColumn = MocapUiTheme.cardColumn();
+        this.leftColumn.relative(this.content).xy(10, 10).w(268).h(1.0F, -20 - RECORD_BAR);
 
         // Card 1: Source & Pose Zero
-        MocapUiTheme.UICard srcCard = MocapUiTheme.card(MocapUiTheme.ACCENT_BLUE, L10n.lang("bbsmocap.ui.card.source"));
-        this.deviceLabel = UI.label(L10n.lang("bbsmocap.record.nodevice")).color(MocapUiTheme.TEXT_PRIMARY);
-        this.deviceLabel.h(14);
-        this.statusLabel = UI.label(L10n.lang("bbsmocap.record.ready")).color(MocapUiTheme.TEXT_SECONDARY);
-        this.statusLabel.h(18);
-        this.zeroBtn = MocapUiTheme.primaryButton(L10n.lang("bbsmocap.calib.zero"), (b) -> {
+        MocapUiTheme.UICard srcCard = MocapUiTheme.card(MocapUiTheme.ACCENT_AMBER, L10n.lang("bbsmocap.ui.card.source"));
+        this.deviceLabel = MocapUiTheme.status(L10n.lang("bbsmocap.record.nodevice"), MocapUiTheme.TEXT_SECONDARY);
+        this.statusLabel = MocapUiTheme.status(L10n.lang("bbsmocap.record.ready"), MocapUiTheme.TEXT_SECONDARY);
+        this.envBtn = MocapUiTheme.primaryButton(L10n.lang("bbsmocap.config.envcapture"), (b) -> this.toggleEnvironmentCapture());
+        this.envBtn.h(20);
+        this.zeroBtn = MocapUiTheme.button(L10n.lang("bbsmocap.calib.zero"), (b) -> {
             MocapDevice active = this.manager.getActiveDevice();
             if (active != null) {
                 active.requestNeutralCalibration();
-                this.statusLabel.label = L10n.lang("bbsmocap.calib.zeroed");
-                this.statusLabel.color(MocapUiTheme.ACCENT_EMERALD);
+                this.showResult(L10n.lang("bbsmocap.calib.zeroed"), MocapUiTheme.ACCENT_TEAL);
             }
         });
         this.zeroBtn.h(20);
-        srcCard.add(this.deviceLabel, this.statusLabel, this.zeroBtn);
+        this.zeroBtn.tooltip(L10n.lang("bbsmocap.calib.zero_tip"), Direction.RIGHT);
+        srcCard.add(this.deviceLabel, this.envBtn, this.zeroBtn);
 
         // Card 2: Recording & Timeline Sync
-        MocapUiTheme.UICard capCard = MocapUiTheme.card(MocapUiTheme.ACCENT_CORAL, L10n.lang("bbsmocap.ui.card.capture"));
-        UILabel nameLabel = UI.label(L10n.lang("bbsmocap.record.filename")).color(MocapUiTheme.TEXT_SECONDARY);
-        nameLabel.h(14);
+        MocapUiTheme.UICard capCard = MocapUiTheme.card(MocapUiTheme.ACCENT_RED, L10n.lang("bbsmocap.ui.card.capture"));
+        UILabel nameLabel = MocapUiTheme.label(L10n.lang("bbsmocap.record.filename"), MocapUiTheme.TEXT_SECONDARY);
 
         this.fileNameBox = MocapUiTheme.textbox((t) -> {});
-        this.fileNameBox.setText("take_" + System.currentTimeMillis() + ".mocap.json");
+        this.fileNameBox.setText(defaultTakeName());
         this.fileNameBox.h(20);
 
         this.delayTrackpad = MocapUiTheme.trackpad((v) -> {});
@@ -117,21 +123,23 @@ public class UIMocapRecordOverlayPanel extends UIOverlayPanel {
         this.syncTimelineToggle = MocapUiTheme.toggle(L10n.lang("bbsmocap.record.sync_film"), false, (t) -> {});
         this.syncTimelineToggle.h(20);
 
-        this.startStopButton = MocapUiTheme.accentButton(L10n.lang("bbsmocap.setup.record"), 0xFF991B1B, (b) -> this.toggleRecord());
-        this.startStopButton.h(22);
+        // Always visible, under the preview: this is what the window is for
+        this.startStopButton = MocapUiTheme.dangerButton(L10n.lang("bbsmocap.setup.record"), (b) -> this.toggleRecord());
+        this.startStopButton.relative(this.content).x(10).y(1.0F, -RECORD_BAR).wh(140, 24);
 
-        this.deleteLastButton = MocapUiTheme.button(L10n.lang("bbsmocap.record.delete_last"), (b) -> this.deleteLastTake());
-        this.deleteLastButton.h(19);
-        this.deleteLastButton.setEnabled(false);
+        this.deleteLastButton = MocapUiTheme.button(L10n.lang("bbsmocap.record.delete_last"), (b) -> this.confirmDeleteLastTake());
+        this.deleteLastButton.relative(this.content).x(1.0F, -140).y(1.0F, -RECORD_BAR + 2).wh(130, 20);
+        this.deleteLastButton.setVisible(false);
+
+        this.statusLabel.relative(this.content).x(162).y(1.0F, -RECORD_BAR).w(1.0F, -172).h(24);
 
         capCard.add(
             nameLabel, this.fileNameBox, this.delayTrackpad,
-            this.livePreviewToggle, this.syncTimelineToggle,
-            this.startStopButton, this.deleteLastButton
+            this.livePreviewToggle, this.syncTimelineToggle
         );
 
         // Card 3: Replay Injection Settings & Actions
-        MocapUiTheme.UICard injCard = MocapUiTheme.card(MocapUiTheme.ACCENT_EMERALD, L10n.lang("bbsmocap.ui.card.inject"));
+        MocapUiTheme.UICard injCard = MocapUiTheme.card(MocapUiTheme.ACCENT_TEAL, L10n.lang("bbsmocap.ui.card.inject"));
         this.insertAtCursorToggle = MocapUiTheme.toggle(L10n.lang("bbsmocap.editor.at_cursor"), true, (t) -> {});
         this.insertAtCursorToggle.h(20);
 
@@ -149,7 +157,7 @@ public class UIMocapRecordOverlayPanel extends UIOverlayPanel {
         this.keyStepTrackpad.forcedLabel(L10n.lang("bbsmocap.editor.key_step"));
         this.keyStepTrackpad.h(20);
 
-        this.applyToReplayButton = MocapUiTheme.accentButton(L10n.lang("bbsmocap.editor.apply_pose"), 0xFFB45309, (b) -> this.applyCurrentClipToScene());
+        this.applyToReplayButton = MocapUiTheme.button(L10n.lang("bbsmocap.editor.apply_pose"), (b) -> this.applyCurrentClipToScene());
         this.applyToReplayButton.h(20);
 
         this.openEditorButton = MocapUiTheme.button(L10n.lang("bbsmocap.record.open_editor"), (b) -> this.openInEditor());
@@ -167,14 +175,91 @@ public class UIMocapRecordOverlayPanel extends UIOverlayPanel {
         this.leftColumn.add(srcCard, capCard, injCard);
 
         this.previewView = new UIMocapSkeletonView();
-        this.previewView.relative(this.content).xy(288, 10).w(1.0F, -298).h(1.0F, -20);
+        this.previewView.relative(this.content).xy(288, 10).w(1.0F, -298).h(1.0F, -20 - RECORD_BAR);
 
-        this.content.add(this.leftColumn, this.previewView);
+        this.content.add(this.leftColumn, this.previewView, this.startStopButton, this.statusLabel, this.deleteLastButton);
+        this.markContainer();
+    }
+
+    private static String defaultTakeName() {
+        return "take_" + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm-ss")) + ".mocap.json";
+    }
+
+    private static String takeName(Path file) {
+        return file.getFileName().toString().replace(".mocap.json", "");
+    }
+
+    private void toggleEnvironmentCapture() {
+        MocapDevice active = this.manager.getActiveDevice();
+        if (active == null || !active.isConnected()) {
+            return;
+        }
+        if (active.isEnvironmentCountdownActive()) {
+            active.cancelEnvironmentCapture();
+        } else {
+            active.startEnvironmentCaptureWithDelay(5);
+        }
+    }
+
+    @Override
+    protected void renderBackground(UIContext context) {
+        super.renderBackground(context);
+        MocapUiTheme.drawPanelBackdrop(context.batcher, this.content.area);
+    }
+
+    /** Buttons follow the real state, whatever changed it (countdown, failure, device lost). */
+    private void syncControls(MocapDevice active) {
+        boolean recording = this.recorder.isRecording();
+        this.startStopButton.label = L10n.lang(
+            recording ? "bbsmocap.setup.stoprecord" : (this.countdownActive ? "bbsmocap.record.cancel" : "bbsmocap.setup.record")
+        );
+        this.startStopButton.color(this.countdownActive ? MocapUiTheme.PRIMARY_FILL : MocapUiTheme.RECORD_FILL);
+        this.startStopButton.setEnabled(recording || this.countdownActive || (active != null && active.canTransmitMotion()));
+
+        boolean hasClip = !recording && !this.recorder.getClip().isEmpty();
+        this.applyToReplayButton.setEnabled(hasClip);
+        boolean canDelete = this.lastSavedFile != null && !recording && !this.countdownActive;
+        if (this.deleteLastButton.isVisible() != canDelete) {
+            this.deleteLastButton.setVisible(canDelete);
+            this.statusLabel.w(1.0F, canDelete ? -312 : -172);
+            this.statusLabel.resize();
+        }
+        this.fileNameBox.setEnabled(!recording);
+        this.zeroBtn.setEnabled(active != null && active.isStreaming());
+
+        boolean needEnv = active != null && active.isConnected() && active.requiresEnvironmentCapture() && !active.isEnvironmentCaptured();
+        if (this.envBtn.isVisible() != needEnv) {
+            this.envBtn.setVisible(needEnv);
+            this.leftColumn.resize();
+        }
+        if (needEnv) {
+            this.envBtn.setEnabled(!active.isEnvironmentCapturing());
+            this.envBtn.label = active.isEnvironmentCountdownActive()
+                ? L10n.lang("bbsmocap.config.envcancel").format(active.getEnvironmentCountdownSeconds())
+                : L10n.lang("bbsmocap.config.envcapture");
+        }
+
+        // Until the first take, the status line tells what is missing
+        if (!recording && !this.countdownActive && !this.showingResult) {
+            if (active == null || !active.isConnected()) {
+                this.statusLabel.set(L10n.lang("bbsmocap.record.need_device"), MocapUiTheme.ACCENT_AMBER);
+            } else if (!active.isStreaming()) {
+                this.statusLabel.set(L10n.lang("bbsmocap.setup.connecting"), MocapUiTheme.ACCENT_AMBER);
+            } else if (!active.canTransmitMotion()) {
+                this.statusLabel.set(L10n.lang("bbsmocap.setup.envrequired"), MocapUiTheme.ACCENT_AMBER);
+            } else {
+                this.statusLabel.set(L10n.lang("bbsmocap.record.ready"), MocapUiTheme.ACCENT_TEAL);
+            }
+        }
+    }
+
+    private void showResult(IKey text, int color) {
+        this.showingResult = true;
+        this.statusLabel.set(text, color);
     }
 
     @Override
     public void render(UIContext context) {
-        MocapUiTheme.drawPanelBackdrop(context.batcher, this.content.area);
         this.manager.pollActiveDevice();
 
         MocapDevice active = this.manager.getActiveDevice();
@@ -182,11 +267,12 @@ public class UIMocapRecordOverlayPanel extends UIOverlayPanel {
         this.previewView.setRecordingBadge(this.recorder.isRecording(), this.recorder.getDurationMs());
 
         if (active == null) {
-            this.deviceLabel.label = L10n.lang("bbsmocap.record.nodevice");
-            this.deviceLabel.color(MocapUiTheme.TEXT_MUTED);
+            this.deviceLabel.set(L10n.lang("bbsmocap.record.nodevice"), MocapUiTheme.TEXT_SECONDARY);
         } else {
-            this.deviceLabel.label = IKey.raw(active.getDeviceName());
-            this.deviceLabel.color(active.canTransmitMotion() ? MocapUiTheme.ACCENT_EMERALD : MocapUiTheme.ACCENT_BLUE);
+            this.deviceLabel.set(
+                IKey.raw(active.getDeviceName()),
+                active.canTransmitMotion() ? MocapUiTheme.ACCENT_TEAL : MocapUiTheme.ACCENT_AMBER
+            );
         }
 
         if (this.livePreviewToggle.getValue() && active != null && active.canTransmitMotion()) {
@@ -202,23 +288,21 @@ public class UIMocapRecordOverlayPanel extends UIOverlayPanel {
                 this.beginActualRecording();
             } else {
                 int secs = (int) Math.ceil(remMs / 1000.0);
-                this.statusLabel.label = L10n.lang("bbsmocap.setup.countdown").format(secs);
-                this.statusLabel.color(MocapUiTheme.ACCENT_AMBER);
+                this.statusLabel.set(L10n.lang("bbsmocap.setup.countdown").format(secs), MocapUiTheme.ACCENT_AMBER);
             }
         } else if (this.recorder.isRecording()) {
-            this.statusLabel.label = L10n.lang("bbsmocap.record.recording_frames")
-                .format(this.recorder.getFrameCount(), String.format(Locale.ROOT, "%.1fs", this.recorder.getDurationMs() / 1000.0));
-            this.statusLabel.color(MocapUiTheme.ACCENT_CORAL);
+            this.statusLabel.set(L10n.lang("bbsmocap.record.recording_frames")
+                .format(this.recorder.getFrameCount(), String.format(Locale.ROOT, "%.1fs", this.recorder.getDurationMs() / 1000.0)), MocapUiTheme.TEXT_ERROR);
         }
+
+        this.statusLabel.setProgress(-1.0f);
+        if (this.countdownActive) {
+            long remaining = Math.max(0L, this.countdownEndMs - System.currentTimeMillis());
+            this.statusLabel.setProgress(1.0f - (remaining / (float) Math.max(1L, this.countdownTotalMs)));
+        }
+        this.syncControls(active);
 
         super.render(context);
-
-        if (this.countdownActive && this.statusLabel.area.w > 12) {
-            Area a = this.statusLabel.area;
-            long remMs = Math.max(0L, this.countdownEndMs - System.currentTimeMillis());
-            float prog = 1.0f - (remMs / (float) Math.max(1L, this.countdownTotalMs));
-            MocapUiTheme.drawProgressBar(context.batcher, a.x, a.ey() - 4, a.w, 4, prog, MocapUiTheme.ACCENT_AMBER);
-        }
     }
 
     @Override
@@ -236,10 +320,7 @@ public class UIMocapRecordOverlayPanel extends UIOverlayPanel {
     private void toggleRecord() {
         if (this.countdownActive) {
             this.countdownActive = false;
-            this.startStopButton.color(0xFF991B1B);
-            this.startStopButton.label = L10n.lang("bbsmocap.setup.record");
-            this.statusLabel.label = L10n.lang("bbsmocap.record.ready");
-            this.statusLabel.color(MocapUiTheme.TEXT_SECONDARY);
+            this.showingResult = false;
             return;
         }
 
@@ -250,13 +331,11 @@ public class UIMocapRecordOverlayPanel extends UIOverlayPanel {
 
         MocapDevice active = this.manager.getActiveDevice();
         if (active == null || !active.isConnected()) {
-            this.statusLabel.label = L10n.lang("bbsmocap.record.need_device");
-            this.statusLabel.color(MocapUiTheme.ACCENT_CORAL);
+            this.statusLabel.set(L10n.lang("bbsmocap.record.need_device"), MocapUiTheme.TEXT_ERROR);
             return;
         }
         if (!active.canTransmitMotion()) {
-            this.statusLabel.label = L10n.lang("bbsmocap.setup.envrequired");
-            this.statusLabel.color(MocapUiTheme.ACCENT_AMBER);
+            this.statusLabel.set(L10n.lang("bbsmocap.setup.envrequired"), MocapUiTheme.ACCENT_AMBER);
             return;
         }
 
@@ -265,8 +344,6 @@ public class UIMocapRecordOverlayPanel extends UIOverlayPanel {
             this.countdownTotalMs = delaySec * 1000L;
             this.countdownEndMs = System.currentTimeMillis() + this.countdownTotalMs;
             this.countdownActive = true;
-            this.startStopButton.color(0xFFB45309);
-            this.startStopButton.label = L10n.lang("bbsmocap.record.cancel");
         } else {
             this.beginActualRecording();
         }
@@ -274,10 +351,7 @@ public class UIMocapRecordOverlayPanel extends UIOverlayPanel {
 
     private void beginActualRecording() {
         if (this.recorder.start()) {
-            this.startStopButton.color(0xFFDC2626);
-            this.startStopButton.label = L10n.lang("bbsmocap.setup.stoprecord");
-            this.statusLabel.label = L10n.lang("bbsmocap.setup.recording");
-            this.statusLabel.color(MocapUiTheme.ACCENT_CORAL);
+            this.statusLabel.set(L10n.lang("bbsmocap.setup.recording"), MocapUiTheme.TEXT_ERROR);
 
             if (this.syncTimelineToggle.getValue()) {
                 UIFilmPanel fp = getFilmPanel();
@@ -287,35 +361,50 @@ public class UIMocapRecordOverlayPanel extends UIOverlayPanel {
                 }
             }
         } else {
-            this.statusLabel.label = L10n.lang("bbsmocap.setup.envrequired");
-            this.statusLabel.color(MocapUiTheme.ACCENT_AMBER);
+            this.statusLabel.set(L10n.lang("bbsmocap.setup.envrequired"), MocapUiTheme.ACCENT_AMBER);
         }
     }
 
     private void stopAndSave() {
         this.recorder.stop();
         this.stopFilmSyncIfStarted();
-        this.startStopButton.color(0xFF991B1B);
-        this.startStopButton.label = L10n.lang("bbsmocap.setup.record");
 
-        String rawName = this.fileNameBox.getText().trim();
+        String rawName = safeFileName(this.fileNameBox.getText());
         if (rawName.isEmpty()) {
-            rawName = "take_" + System.currentTimeMillis() + ".mocap.json";
+            rawName = defaultTakeName();
         }
         if (!rawName.endsWith(".mocap.json")) {
             rawName += ".mocap.json";
         }
 
+        // Never overwrite an earlier take that kept the same name
         Path file = getRecordingsDir().resolve(rawName);
+        String base = rawName.substring(0, rawName.length() - ".mocap.json".length());
+        for (int n = 2; Files.exists(file); n++) {
+            file = getRecordingsDir().resolve(base + "_" + n + ".mocap.json");
+        }
         if (this.recorder.save(file)) {
             this.lastSavedFile = file;
-            this.deleteLastButton.setEnabled(true);
-            this.statusLabel.label = L10n.lang("bbsmocap.setup.saved").format(file.getFileName().toString());
-            this.statusLabel.color(MocapUiTheme.ACCENT_EMERALD);
+            this.showResult(L10n.lang("bbsmocap.setup.saved").format(takeName(file)), MocapUiTheme.ACCENT_TEAL);
         } else {
-            this.statusLabel.label = L10n.lang("bbsmocap.setup.savefail");
-            this.statusLabel.color(MocapUiTheme.ACCENT_CORAL);
+            this.showResult(L10n.lang("bbsmocap.setup.savefail"), MocapUiTheme.TEXT_ERROR);
         }
+    }
+
+    private void confirmDeleteLastTake() {
+        if (this.lastSavedFile == null) {
+            return;
+        }
+        String name = takeName(this.lastSavedFile);
+        UIOverlay.addOverlay(this.getContext(), new UIConfirmOverlayPanel(
+            L10n.lang("bbsmocap.editor.delete_title"),
+            L10n.lang("bbsmocap.editor.delete_confirm").format(name),
+            (confirmed) -> {
+                if (confirmed) {
+                    this.deleteLastTake();
+                }
+            }
+        ), 280, 120);
     }
 
     private void deleteLastTake() {
@@ -323,16 +412,13 @@ public class UIMocapRecordOverlayPanel extends UIOverlayPanel {
             return;
         }
         try {
-            String name = this.lastSavedFile.getFileName().toString();
+            String name = takeName(this.lastSavedFile);
             Files.deleteIfExists(this.lastSavedFile);
             this.lastSavedFile = null;
-            this.deleteLastButton.setEnabled(false);
             this.recorder.getClip().clear();
-            this.statusLabel.label = L10n.lang("bbsmocap.editor.deleted_file").format(name);
-            this.statusLabel.color(MocapUiTheme.ACCENT_AMBER);
+            this.showResult(L10n.lang("bbsmocap.editor.deleted_file").format(name), MocapUiTheme.ACCENT_AMBER);
         } catch (IOException e) {
-            this.statusLabel.label = L10n.lang("bbsmocap.setup.savefail");
-            this.statusLabel.color(MocapUiTheme.ACCENT_CORAL);
+            this.showResult(L10n.lang("bbsmocap.editor.delete_fail"), MocapUiTheme.TEXT_ERROR);
         }
     }
 
@@ -358,19 +444,21 @@ public class UIMocapRecordOverlayPanel extends UIOverlayPanel {
         } else if (!this.recorder.getClip().isEmpty()) {
             editor.loadClip(this.recorder.getClip().cloneClip(), this.fileNameBox.getText());
         }
-        UIOverlay.addOverlay(ctx, editor, 0.88F, 0.88F);
+        UIOverlay.addOverlay(ctx, editor, 0.92F, 0.92F);
     }
 
     private void applyCurrentClipToScene() {
         MocapClip clip = this.recorder.getClip();
+        if (this.recorder.isRecording()) {
+            return;
+        }
         if (clip.isEmpty()) {
-            this.statusLabel.label = L10n.lang("bbsmocap.editor.empty");
-            this.statusLabel.color(MocapUiTheme.ACCENT_AMBER);
+            this.showResult(L10n.lang("bbsmocap.editor.empty"), MocapUiTheme.ACCENT_AMBER);
             return;
         }
         UIFilmPanel filmPanel = getFilmPanel();
         if (filmPanel == null || filmPanel.getData() == null) {
-            this.statusLabel.label = L10n.lang("bbsmocap.editor.nofilm");
+            this.showResult(L10n.lang("bbsmocap.editor.nofilm"), MocapUiTheme.ACCENT_AMBER);
             return;
         }
 
@@ -394,8 +482,7 @@ public class UIMocapRecordOverlayPanel extends UIOverlayPanel {
                 step,
                 worldRoot
             );
-            this.statusLabel.label = L10n.lang("bbsmocap.editor.applied_keys_at").format(keys, startTick);
-            this.statusLabel.color(MocapUiTheme.ACCENT_EMERALD);
+            this.showResult(L10n.lang("bbsmocap.editor.applied_keys_at").format(keys, startTick), MocapUiTheme.ACCENT_TEAL);
         }
     }
 
@@ -413,6 +500,11 @@ public class UIMocapRecordOverlayPanel extends UIOverlayPanel {
             }
         }
         return null;
+    }
+
+    /** A typed name as a plain file name: never a path, and valid on Windows, macOS and Linux. */
+    public static String safeFileName(String typed) {
+        return typed.replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", "_").trim().replaceFirst("^\\.+", "");
     }
 
     public static Path getRecordingsDir() {
