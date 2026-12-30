@@ -55,11 +55,15 @@ public class UIMocapSkeletonView extends UIElement {
 
     private int primaryTexId;
     private int primaryVersion = -1;
+    /** The texture holds a picture of the current connection. */
+    private boolean primaryReady;
     private final byte[] primaryBytes = new byte[MocapDevice.PREVIEW_WIDTH * MocapDevice.PREVIEW_HEIGHT * 4];
     private ByteBuffer primaryDirect;
 
     private int secondaryTexId;
     private int secondaryVersion = -1;
+    /** The texture holds a picture of the current connection. */
+    private boolean secondaryReady;
     private final byte[] secondaryBytes = new byte[MocapDevice.PREVIEW_WIDTH * MocapDevice.PREVIEW_HEIGHT * 4];
     private ByteBuffer secondaryDirect;
 
@@ -68,7 +72,17 @@ public class UIMocapSkeletonView extends UIElement {
             this.device = device;
             this.primaryVersion = -1;
             this.secondaryVersion = -1;
+            this.primaryReady = false;
+            this.secondaryReady = false;
         }
+    }
+
+    /** After a disconnection, wait for a new picture instead of showing the last one again. */
+    private void forgetPictures() {
+        this.primaryVersion = this.device.getPrimaryPreviewVersion();
+        this.secondaryVersion = this.device.getSecondaryPreviewVersion();
+        this.primaryReady = false;
+        this.secondaryReady = false;
     }
 
     public void setStandalonePose(MocapPose pose) {
@@ -111,6 +125,8 @@ public class UIMocapSkeletonView extends UIElement {
         }
         this.primaryVersion = -1;
         this.secondaryVersion = -1;
+        this.primaryReady = false;
+        this.secondaryReady = false;
     }
 
     @Override
@@ -143,6 +159,7 @@ public class UIMocapSkeletonView extends UIElement {
         }
 
         if (!this.device.isConnected()) {
+            this.forgetPictures();
             this.renderIdleDevice(batcher, area);
             MocapUiTheme.drawRoundedOutline(batcher, area.x, area.y, area.w, area.h, 5.0f, MocapUiTheme.CARD_BORDER);
             return;
@@ -484,8 +501,9 @@ public class UIMocapSkeletonView extends UIElement {
         if (ver != this.primaryVersion && this.device.getPrimaryPreviewBytes(this.primaryBytes)) {
             this.primaryTexId = this.uploadRgba(this.primaryTexId, this.primaryBytes, true);
             this.primaryVersion = ver;
+            this.primaryReady = true;
         }
-        if (this.primaryTexId > 0) {
+        if (this.primaryReady && this.primaryTexId > 0) {
             batcher.texturedBox(
                 this.primaryTexId,
                 0xFFFFFFFF,
@@ -508,8 +526,9 @@ public class UIMocapSkeletonView extends UIElement {
         if (ver != this.secondaryVersion && this.device.getSecondaryPreviewBytes(this.secondaryBytes)) {
             this.secondaryTexId = this.uploadRgba(this.secondaryTexId, this.secondaryBytes, false);
             this.secondaryVersion = ver;
+            this.secondaryReady = true;
         }
-        if (this.secondaryTexId > 0) {
+        if (this.secondaryReady && this.secondaryTexId > 0) {
             batcher.texturedBox(
                 this.secondaryTexId,
                 0xFFFFFFFF,
