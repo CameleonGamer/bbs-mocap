@@ -67,7 +67,7 @@ public class VirtualMocapDevice extends MocapDevice {
         int targetFps = Math.max(5, Math.min(120, this.config.getInt("capture_fps", 30)));
         long minDeltaMs = 1000L / targetFps;
         if (now - this.lastPollMs < minDeltaMs) {
-            return this.lastPose;
+            return null;
         }
 
         float dt = Math.min(0.1f, Math.max(0.001f, (now - this.lastPollMs) / 1000.0f));
