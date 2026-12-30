@@ -9,5 +9,6 @@
     "bbsmocap.device_error.kinect_driver": "Cannot open the Kinect: check USB and the v1.8 driver",
     "bbsmocap.device_error.kinect_backend": "Kinect detected, but its driver is unavailable",
     "bbsmocap.device_error.kinect_bridge": "The Kinect module (bbs_freenect) is missing",
-    "bbsmocap.device_error.kinect_init": "The Kinect could not be started"
+    "bbsmocap.device_error.kinect_init": "The Kinect could not be started",
+    "bbsmocap.device_error.video_open_linux": "On Linux, only MJPEG .avi videos can be read. Convert it with: ffmpeg -i video.mp4 -c:v mjpeg -q:v 3 video.avi (%s)"
 }

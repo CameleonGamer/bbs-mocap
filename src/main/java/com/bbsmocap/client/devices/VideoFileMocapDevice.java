@@ -208,7 +208,7 @@ public class VideoFileMocapDevice extends VideoCaptureDeviceBase {
         try {
             capture = openCurrentVideo();
             if (capture == null || !capture.isOpened()) {
-                this.failWith("video_open", this.getVideoPath());
+                this.failUnreadable();
                 return;
             }
             if (!this.initModels()) {
@@ -228,7 +228,7 @@ public class VideoFileMocapDevice extends VideoCaptureDeviceBase {
                     capture.release();
                     capture = openCurrentVideo();
                     if (capture == null || !capture.isOpened()) {
-                        this.failWith("video_open", this.getVideoPath());
+                        this.failUnreadable();
                         break;
                     }
                     heldFrame.release();
@@ -296,6 +296,16 @@ public class VideoFileMocapDevice extends VideoCaptureDeviceBase {
             if (capture != null) {
                 capture.release();
             }
+        }
+    }
+
+    /** The bundled OpenCV has no FFmpeg: Windows and macOS decode with the system, Linux only reads MJPEG. */
+    private void failUnreadable() {
+        boolean linux = System.getProperty("os.name", "").toLowerCase().contains("linux");
+        if (linux) {
+            this.failWith("video_open_linux", this.getVideoPath());
+        } else {
+            this.failWith("video_open", this.getVideoPath());
         }
     }
 
