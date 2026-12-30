@@ -65,15 +65,61 @@ class SmartphoneLanServerTest {
         return s;
     }
 
+    private String token() { return URI.create(this.server.getLanUrl()).getQuery(); }
+
     private String upgrade(Socket s, String extraHeaders) throws Exception {
+        return upgrade(s, "/ws?" + token(), extraHeaders);
+    }
+
+    private static String upgrade(Socket s, String path, String extraHeaders) throws Exception {
         int port = s.getPort();
-        s.getOutputStream().write(("GET /ws HTTP/1.1\r\nHost: 127.0.0.1:" + port + "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+        s.getOutputStream().write(("GET " + path + " HTTP/1.1\r\nHost: 127.0.0.1:" + port + "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
             + "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n" + extraHeaders + "\r\n").getBytes());
         s.getOutputStream().flush();
         StringBuilder head = new StringBuilder();
         int b;
         while (head.indexOf("\r\n\r\n") < 0 && (b = s.getInputStream().read()) >= 0) head.append((char) b);
         return head.toString().split("\r\n")[0];
+    }
+
+    private static String get(Socket s, String path) throws Exception {
+        s.getOutputStream().write(("GET " + path + " HTTP/1.1\r\nHost: x\r\n\r\n").getBytes());
+        s.getOutputStream().flush();
+        return new String(s.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+    }
+
+    @Test void pageNeedsTheTokenFromTheQrCode() throws Exception {
+        for (String path : new String[] {"/", "/?t=", "/?t=wrong", "/?x=1"}) {
+            assertTrue(get(tls(), path).startsWith("HTTP/1.1 403"), path);
+        }
+        String page = get(tls(), "/?" + token());
+        assertTrue(page.startsWith("HTTP/1.1 200"));
+        assertTrue(page.contains("getUserMedia"));
+    }
+
+    @Test void webSocketNeedsTheToken() throws Exception {
+        assertTrue(upgrade(tls(), "/ws", "").contains("403"));
+        assertTrue(upgrade(tls(), "/ws?t=wrong", "").contains("403"));
+        assertNull(phone());
+        assertTrue(upgrade(tls(), "/ws", "Cookie: a=b; bbsmocap=" + token().substring(2) + "\r\n").contains("101"));
+    }
+
+    @Test void plainHttpDoesNotRevealTheToken() throws Exception {
+        Socket s = new Socket("127.0.0.1", URI.create(this.server.getLanUrl()).getPort());
+        this.sockets.add(s);
+        String response = get(s, "/");
+        assertTrue(response.contains("Location: https://"));
+        assertFalse(response.contains(token().substring(2)));
+    }
+
+    @Test void qrCodeContainsTheUrl() {
+        com.bbsmocap.client.devices.OpenCVNativeLoader.load();
+        boolean[][] qr = this.server.getQrMatrix();
+        int size = qr.length + 8, scale = 8;
+        var image = new org.opencv.core.Mat(size * scale, size * scale, org.opencv.core.CvType.CV_8UC1, new org.opencv.core.Scalar(255));
+        for (int y = 0; y < qr.length; y++) for (int x = 0; x < qr.length; x++) if (qr[y][x])
+            image.submat((y + 4) * scale, (y + 5) * scale, (x + 4) * scale, (x + 5) * scale).setTo(new org.opencv.core.Scalar(0));
+        assertEquals(this.server.getLanUrl(), new org.opencv.objdetect.QRCodeDetector().detectAndDecode(image));
     }
 
     private static void sendText(Socket s, String text) throws IOException {

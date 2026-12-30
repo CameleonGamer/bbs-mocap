@@ -25,6 +25,7 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Enumeration;
@@ -53,6 +54,10 @@ public class SmartphoneLanServer {
     private static final int READ_TIMEOUT_MS = 20000;
     private static final long PING_INTERVAL_MS = 5000L;
 
+    private static final String COOKIE = "bbsmocap";
+
+    /** Pairing secret, new at each game start and only shown in the QR code URL. */
+    private final String pairingToken = createToken();
     private final AtomicInteger sessionCounter = new AtomicInteger(1);
     private final Set<Socket> clients = ConcurrentHashMap.newKeySet();
 
@@ -119,7 +124,49 @@ public class SmartphoneLanServer {
         return this.lastError;
     }
 
+    private static String createToken() {
+        // No look-alike characters, as the URL may be typed by hand; 12 characters = 59 bits
+        String alphabet = "abcdefghjkmnpqrstuvwxyz23456789";
+        SecureRandom random = new SecureRandom();
+        StringBuilder token = new StringBuilder(12);
+        for (int i = 0; i < 12; i++) {
+            token.append(alphabet.charAt(random.nextInt(alphabet.length())));
+        }
+        return token.toString();
+    }
+
+    private boolean isPairingToken(String candidate) {
+        return candidate != null && MessageDigest.isEqual(
+            candidate.getBytes(StandardCharsets.UTF_8), this.pairingToken.getBytes(StandardCharsets.UTF_8)
+        );
+    }
+
+    /** Value of a "name=value" entry in a query string or a Cookie header. */
+    private static String findValue(String entries, String separator, String name) {
+        for (String entry : entries.split(separator)) {
+            String trimmed = entry.trim();
+            if (trimmed.startsWith(name + "=")) {
+                return trimmed.substring(name.length() + 1);
+            }
+        }
+        return null;
+    }
+
+    private static void sendForbidden(Socket socket, OutputStream out) throws IOException {
+        byte[] body = "Scan the QR code shown in BBS Mocap to connect this phone.".getBytes(StandardCharsets.UTF_8);
+        out.write(("HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: "
+            + body.length + "\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
+        out.write(body);
+        out.flush();
+        socket.close();
+    }
+
+    /** Pairing URL for the QR code: it contains the secret token. */
     public String getLanUrl() {
+        return this.getBaseUrl() + "?t=" + this.pairingToken;
+    }
+
+    private String getBaseUrl() {
         String ip = this.lanAddress != null ? this.lanAddress.getHostAddress() : "127.0.0.1";
         return "https://" + ip + ":" + this.port + "/";
     }
@@ -196,7 +243,8 @@ public class SmartphoneLanServer {
                 this.serveHttpOrWebSocket(tls, new BufferedInputStream(tls.getInputStream(), 8192), tls.getOutputStream());
             } else {
                 // Plain HTTP request -> redirect immediately to HTTPS so getUserMedia() works
-                String url = this.getLanUrl();
+                // (without the token, which a plain HTTP visitor has not proven to know)
+                String url = this.getBaseUrl();
                 String resp = "HTTP/1.1 302 Found\r\nLocation: " + url + "\r\nConnection: close\r\nContent-Length: 0\r\n\r\n";
                 rawSocket.getOutputStream().write(resp.getBytes(StandardCharsets.US_ASCII));
                 rawSocket.getOutputStream().flush();
@@ -225,6 +273,7 @@ public class SmartphoneLanServer {
         String wsKey = null;
         String host = null;
         String origin = null;
+        String cookies = "";
         int headerCount = 0;
         boolean upgradeWs = false;
         String line;
@@ -242,18 +291,26 @@ public class SmartphoneLanServer {
                     host = val;
                 } else if ("origin".equals(name)) {
                     origin = val;
+                } else if ("cookie".equals(name)) {
+                    cookies = val;
                 } else if ("upgrade".equals(name) && val.toLowerCase().contains("websocket")) {
                     upgradeWs = true;
                 }
             }
         }
 
+        // The cookie set with the page covers a WebSocket opened without the token in its URL
+        int query = path.indexOf('?');
+        if (!this.isPairingToken(query < 0 ? null : findValue(path.substring(query + 1), "&", "t"))
+            && !this.isPairingToken(findValue(cookies, ";", COOKIE))) {
+            sendForbidden(socket, out);
+            return;
+        }
+
         if (upgradeWs && wsKey != null && path.startsWith("/ws")) {
             // Browsers always send Origin: another website must not drive this server
             if (origin != null && !origin.equalsIgnoreCase("https://" + host)) {
-                out.write("HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n".getBytes(StandardCharsets.US_ASCII));
-                out.flush();
-                socket.close();
+                sendForbidden(socket, out);
                 return;
             }
             this.handleWebSocket(socket, in, out, wsKey);
@@ -264,6 +321,8 @@ public class SmartphoneLanServer {
         String headers = "HTTP/1.1 200 OK\r\n"
             + "Content-Type: text/html; charset=utf-8\r\n"
             + "Cache-Control: no-store\r\n"
+            + "Referrer-Policy: no-referrer\r\n"
+            + "Set-Cookie: " + COOKIE + "=" + this.pairingToken + "; Secure; HttpOnly; SameSite=Strict; Path=/\r\n"
             + "Content-Length: " + html.length + "\r\n"
             + "Connection: close\r\n\r\n";
         out.write(headers.getBytes(StandardCharsets.US_ASCII));
