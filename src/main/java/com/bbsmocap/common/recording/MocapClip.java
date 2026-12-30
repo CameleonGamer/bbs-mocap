@@ -1,6 +1,8 @@
 package com.bbsmocap.common.recording;
 
 import com.bbsmocap.common.data.DataFiles;
+import com.bbsmocap.common.data.MocapJointId;
+import com.bbsmocap.common.data.MocapBone;
 import com.bbsmocap.common.data.MocapPose;
 import mchorse.bbs_mod.data.types.BaseType;
 import mchorse.bbs_mod.data.types.ListType;
@@ -107,6 +109,23 @@ public class MocapClip {
 
         MocapPose sampled = a.clonePose();
         sampled.interpolate(b, Math.max(0.0f, Math.min(1.0f, factor)));
+        return sampled;
+    }
+
+    /**
+     * Same as sampleAt(), with the pelvis moving relative to its place on the first frame. Recorded X/Z
+     * are relative to where tracking began, so using them directly makes the actor jump at the start
+     * of the take. Y stays relative to the ground.
+     */
+    public MocapPose sampleFromStart(long timeMs) {
+        MocapPose sampled = this.sampleAt(timeMs);
+        if (sampled != null) {
+            MocapBone start = this.frames.get(0).getBone(MocapJointId.PELVIS);
+            MocapBone pelvis = sampled.getBone(MocapJointId.PELVIS);
+            if (start != null && pelvis != null) {
+                pelvis.getPosition().sub(start.getPosition().x, 0.0f, start.getPosition().z);
+            }
+        }
         return sampled;
     }
 
