@@ -42,6 +42,9 @@ public class FloorDetector {
     private boolean hasHipBaseline;
     private float standingHipLeveledY;
     private float standingFootLeveledY;
+    // Latest hip and foot seen by the camera, before leveling
+    private final Vector3f lastHipCam = new Vector3f();
+    private final Vector3f lastFootCam = new Vector3f();
 
     public void reset() {
         synchronized (this.lock) {
@@ -282,12 +285,15 @@ public class FloorDetector {
             float hPx = imgHeight > 0.0f ? imgHeight : 480.0f;
 
             Vector3f hipCam = new Vector3f(0.0f, ((hPx * 0.5f - pelvisScreenY) / fy) * d, -d);
+            this.lastHipCam.set(hipCam);
+            this.lastFootCam.set(hipCam).sub(0.0f, 0.90f, 0.0f);
             this.levelRotation.transform(hipCam);
             float hipLeveledY = hipCam.y;
 
             float footLeveledY = hipLeveledY - 0.90f;
             if (feetConfident && Float.isFinite(footScreenNormY)) {
                 Vector3f footCam = new Vector3f(0.0f, ((hPx * 0.5f - footScreenNormY * hPx) / fy) * d, -d);
+                this.lastFootCam.set(footCam);
                 this.levelRotation.transform(footCam);
                 footLeveledY = footCam.y;
             }
@@ -422,7 +428,12 @@ public class FloorDetector {
             synchronized (this.lock) {
                 Vector3f blended = new Vector3f(this.floorNormal).lerp(s, 0.015f).normalize();
                 this.floorNormal.set(blended);
+                float hipBefore = this.levelRotation.transform(new Vector3f(this.lastHipCam)).y;
+                float footBefore = this.levelRotation.transform(new Vector3f(this.lastFootCam)).y;
                 this.levelRotation.rotationTo(blended, new Vector3f(0.0f, 1.0f, 0.0f)).normalize();
+                // The standing heights are leveled too: without this, refining the tilt looks like a crouch
+                this.standingHipLeveledY += this.levelRotation.transform(new Vector3f(this.lastHipCam)).y - hipBefore;
+                this.standingFootLeveledY += this.levelRotation.transform(new Vector3f(this.lastFootCam)).y - footBefore;
                 this.cameraTiltDeg = (float) Math.toDegrees(Math.atan2(blended.z, blended.y));
             }
         }
