@@ -7,17 +7,16 @@ import org.lwjgl.PointerBuffer;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.util.tinyfd.TinyFileDialogs;
 import org.opencv.core.Mat;
-import org.opencv.videoio.VideoCapture;
-import org.opencv.videoio.Videoio;
 
 import java.io.File;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Offline Video-to-Mocap capture device reading local .mp4 / .mov / .avi / .mkv / .webm
- * files via OpenCV VideoCapture and running the exact same NVIDIA Maxine / BlazePose 3D
+ * files with OpenCV, or with the FFmpeg of BBS when OpenCV cannot, and running the exact same NVIDIA Maxine / BlazePose 3D
  * pipeline and FloorDetector as live cameras.
  */
 public class VideoFileMocapDevice extends VideoCaptureDeviceBase {
@@ -27,6 +26,7 @@ public class VideoFileMocapDevice extends VideoCaptureDeviceBase {
     private volatile boolean paused;
     private volatile boolean ended;
     private volatile String playingPath = "";
+    private boolean ffmpegMissing;
     private volatile boolean restartRequested;
     private volatile boolean reloadVideoRequested;
     private volatile long currentFrameIndex;
@@ -208,10 +208,10 @@ public class VideoFileMocapDevice extends VideoCaptureDeviceBase {
     }
 
     private void videoLoop() {
-        VideoCapture capture = null;
+        VideoReader capture = null;
         try {
             capture = openCurrentVideo();
-            if (capture == null || !capture.isOpened()) {
+            if (capture == null) {
                 this.failUnreadable();
                 return;
             }
@@ -229,13 +229,13 @@ public class VideoFileMocapDevice extends VideoCaptureDeviceBase {
             while (this.isCurrentWorker()) {
                 if (this.reloadVideoRequested) {
                     this.reloadVideoRequested = false;
-                    capture.release();
+                    capture.close();
                     String previousPath = this.playingPath;
                     capture = openCurrentVideo();
                     if (!this.playingPath.equals(previousPath)) {
                         this.resetTracking();
                     }
-                    if (capture == null || !capture.isOpened()) {
+                    if (capture == null) {
                         this.failUnreadable();
                         break;
                     }
@@ -252,7 +252,7 @@ public class VideoFileMocapDevice extends VideoCaptureDeviceBase {
                     this.restartRequested = false;
                     this.ended = false;
                     nextFrameNs = 0L;
-                    capture.set(Videoio.CAP_PROP_POS_FRAMES, 0.0);
+                    capture.rewind();
                     this.currentFrameIndex = 0L;
                 }
 
@@ -265,7 +265,7 @@ public class VideoFileMocapDevice extends VideoCaptureDeviceBase {
                     continue;
                 }
 
-                if (!capture.read(frame) || frame.empty()) {
+                if (!capture.read(frame)) {
                     // Reopened rather than rewound: some containers have no frame count or cannot seek
                     if (this.isLooping() && this.currentFrameIndex > 0) {
                         this.reloadVideoRequested = true;
@@ -278,7 +278,7 @@ public class VideoFileMocapDevice extends VideoCaptureDeviceBase {
                     }
                 }
 
-                this.currentFrameIndex = Math.max(0L, Math.round(capture.get(Videoio.CAP_PROP_POS_FRAMES)));
+                this.currentFrameIndex = capture.getPosition();
                 frame.copyTo(heldFrame);
                 this.processFrame(frame, null, 0, 0);
 
@@ -287,7 +287,7 @@ public class VideoFileMocapDevice extends VideoCaptureDeviceBase {
                 long now = System.nanoTime();
                 long intervalNs = (long) (1_000_000_000.0 / (this.videoFps * this.getPlaybackSpeed()));
                 nextFrameNs = (nextFrameNs == 0L ? now : nextFrameNs) + intervalNs;
-                while (nextFrameNs + intervalNs < now && this.isCurrentWorker() && capture.grab()) {
+                while (nextFrameNs + intervalNs < now && this.isCurrentWorker() && capture.skip()) {
                     nextFrameNs += intervalNs;
                 }
                 long waitMs = (nextFrameNs - System.nanoTime()) / 1_000_000L;
@@ -302,19 +302,22 @@ public class VideoFileMocapDevice extends VideoCaptureDeviceBase {
             Thread.currentThread().interrupt();
         } finally {
             if (capture != null) {
-                capture.release();
+                capture.close();
             }
         }
     }
 
-    /** The bundled OpenCV has no FFmpeg: Windows and macOS decode with the system, Linux only reads MJPEG. */
     private void failUnreadable() {
-        boolean linux = System.getProperty("os.name", "").toLowerCase().contains("linux");
-        if (linux) {
-            this.failWith("video_open_linux", this.getVideoPath());
+        if (this.ffmpegMissing) {
+            this.failWith("video_need_ffmpeg", this.getVideoPath());
         } else {
             this.failWith("video_open", this.getVideoPath());
         }
+    }
+
+    /** The FFmpeg program to use, as set up in BBS. */
+    protected String findFfmpeg() {
+        return FfmpegVideoReader.findProgram();
     }
 
     /** java.io.File, unlike Path.of(), accepts any typed text without throwing. */
@@ -322,20 +325,29 @@ public class VideoFileMocapDevice extends VideoCaptureDeviceBase {
         return !path.isEmpty() && new File(path).isFile();
     }
 
-    private VideoCapture openCurrentVideo() {
+    private VideoReader openCurrentVideo() {
+        this.ffmpegMissing = false;
         // The field may hold a half-typed path when the current video loops
         String path = isExistingFile(this.getVideoPath()) ? this.getVideoPath() : this.playingPath;
         if (!isExistingFile(path)) {
             return null;
         }
         this.playingPath = path;
-        VideoCapture cap = new VideoCapture(path);
-        if (cap.isOpened()) {
-            double fps = cap.get(Videoio.CAP_PROP_FPS);
-            this.videoFps = (fps > 1.0 && fps <= 240.0) ? fps : 30.0;
-            this.totalFrames = Math.max(0L, Math.round(cap.get(Videoio.CAP_PROP_FRAME_COUNT)));
-            this.currentFrameIndex = 0L;
+        VideoReader reader = VideoReader.OpenCv.open(path);
+        if (reader == null) {
+            try {
+                reader = new FfmpegVideoReader(this.findFfmpeg(), path);
+            } catch (FfmpegVideoReader.MissingException e) {
+                this.ffmpegMissing = true;
+                return null;
+            } catch (IOException e) {
+                return null;
+            }
         }
-        return cap;
+        double fps = reader.getFps();
+        this.videoFps = (fps > 1.0 && fps <= 240.0) ? fps : 30.0;
+        this.totalFrames = reader.getFrameCount();
+        this.currentFrameIndex = 0L;
+        return reader;
     }
 }

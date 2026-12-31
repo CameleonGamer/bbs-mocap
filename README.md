@@ -8,7 +8,7 @@ Addon de capture de mouvement 3D temps réel pour **BBS CML Edition 2.0-beta-1**
   - **Kinect Xbox 360** (`bbs_freenect.dll` : Kinect SDK v1.8 `Kinect10.dll` ou `libfreenect`), flux RGB + profondeur, contrôle moteur pitch asynchrone et prévisualisation double caméra.
   - **Webcam USB / UVC** et **autres périphériques USB**.
   - **Smartphone LAN** (serveur HTTPS local + QR code, réglages caméra à distance).
-  - **Fichier vidéo** (`.mp4` / `.mkv`, lecture, boucle, vitesse).
+  - **Fichier vidéo** (`.mp4` / `.mkv`, lecture, boucle, vitesse ; sous Linux, avec le FFmpeg configuré dans BBS).
   - **Périphérique virtuel** (`idle` / `walk` / `run`) pour les tests.
 - **Vision 3D & IA** :
   - **BlazePose 3D ONNX** (`Lite`, `Full`, `Heavy`, téléchargés automatiquement à la demande).
