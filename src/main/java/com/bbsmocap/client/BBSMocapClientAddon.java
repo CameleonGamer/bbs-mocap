@@ -32,6 +32,7 @@ import net.minecraft.sound.SoundEvents;
 public class BBSMocapClientAddon implements BBSAddonMod {
 
     private static boolean clientHooksRegistered;
+    private static boolean wasInWorld;
 
     @Override
     public int requiredApiVersion() {
@@ -99,11 +100,20 @@ public class BBSMocapClientAddon implements BBSAddonMod {
             clientHooksRegistered = true;
             ClientTickEvents.END_CLIENT_TICK.register((client) -> {
                 MocapDeviceManager manager = MocapDeviceManager.getInstance();
+                disconnectOnWorldExit(manager, client.world != null);
                 manager.pollActiveDevice();
                 tickEnvironmentFeedback(client, manager.getActiveDevice());
                 MocapPoseApplier.getInstance().flushToActiveModel();
             });
         }
+    }
+
+    /** BBS drops its interface with the world: a camera left on could not be turned off from the main menu. */
+    static void disconnectOnWorldExit(MocapDeviceManager manager, boolean inWorld) {
+        if (wasInWorld && !inWorld) {
+            manager.disconnectAll();
+        }
+        wasInWorld = inWorld;
     }
 
     private static void tickEnvironmentFeedback(MinecraftClient client, MocapDevice active) {
