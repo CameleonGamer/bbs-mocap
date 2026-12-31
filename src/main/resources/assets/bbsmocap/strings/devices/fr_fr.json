@@ -10,5 +10,5 @@
     "bbsmocap.device_error.kinect_backend": "Kinect détectée, mais son pilote est indisponible",
     "bbsmocap.device_error.kinect_bridge": "Le module Kinect (bbs_freenect) est absent",
     "bbsmocap.device_error.kinect_init": "La Kinect n'a pas pu démarrer",
-    "bbsmocap.device_error.video_open_linux": "Sous Linux, seules les vidéos .avi MJPEG sont lisibles. Convertissez-la avec : ffmpeg -i video.mp4 -c:v mjpeg -q:v 3 video.avi (%s)"
+    "bbsmocap.device_error.video_need_ffmpeg": "Cette vidéo a besoin de FFmpeg. Configurez-le dans BBS (réglages Vidéo), puis reconnectez (%s)"
 }
